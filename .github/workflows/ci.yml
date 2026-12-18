@@ -32,8 +32,8 @@ jobs:
 
       - name: Install dependencies (locked)
         run: |
-          python -m pip install --upgrade uv
-          uv sync --frozen
+          python -m pip install "uv==0.11.32"
+          uv sync --locked
 
       - name: Lint
         run: uv run ruff check . && uv run ruff format --check .
@@ -79,9 +79,8 @@ jobs:
         run: |
           $COMPOSE exec -T app python -m app.selfcheck --env-file ""
           test "$($COMPOSE exec -T app id -u)" = "10001"
-          if $COMPOSE exec -T app touch /app/probe 2>/dev/null; then
-            echo "root file system is writable"; exit 1
-          fi
+          test "$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$($COMPOSE ps -q app)")" = "true"
+          $COMPOSE exec -T app sh -c 'touch /tmp/probe /data/probe && rm /tmp/probe /data/probe'
 
       - name: Logs
         if: always()

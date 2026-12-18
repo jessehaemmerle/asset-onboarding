@@ -214,3 +214,20 @@ async def test_directory_lookup_distinguishes_unknown_user_from_missing_permissi
         await directory.lookup("max@example.test")
     assert excinfo.value.status_code == 403
     assert "tenant" not in str(excinfo.value)
+
+
+@respx.mock
+@pytest.mark.parametrize("upn", [".", "..", "delta", "a/b@example.test", ""])
+async def test_directory_never_sends_a_request_for_something_that_is_not_a_upn(
+    graph: GraphClient, upn: str
+) -> None:
+    """httpx would normalise "." to GET /users, the tenant's whole user list."""
+    from app.integrations.graph import EntraDirectory
+    from app.integrations.persons import PersonLookupError
+
+    route = respx.get(url__startswith=GRAPH).respond(json={"value": []})
+
+    with pytest.raises(PersonLookupError):
+        await EntraDirectory(graph, include_department=True).lookup(upn)
+
+    assert route.call_count == 0

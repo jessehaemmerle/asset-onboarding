@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import logging
@@ -15,8 +16,15 @@ from sqlalchemy.orm import Session
 from app.clock import Clock
 from app.db.models import AssetCache, Person, Protocol
 from app.db.session import SessionFactory, session_scope
-from app.integrations.persons import Directory, PersonInfo, PersonLookupError, PersonResolver
+from app.integrations.persons import (
+    Directory,
+    PersonInfo,
+    PersonLookupError,
+    PersonResolver,
+    is_valid_upn,
+)
 from app.logging_setup import log_event
+from app.services.audit import SYSTEM, write_audit
 
 log = logging.getLogger(__name__)
 
@@ -36,22 +44,32 @@ MAX_CSV_ROWS = 5000
 
 
 def upsert_person(session: Session, info: PersonInfo, clock: Clock) -> Person:
-    """Entries maintained by a human are never overwritten by an automatic source."""
+    """Create or update an entry.
+
+    - Entries maintained by a human are never overwritten by an automatic source.
+    - A row without a name ("account id and UPN only") sets the UPN and leaves everything that
+      is already known untouched; it never blanks out an existing entry.
+    """
     row = session.get(Person, info.account_id)
     if row is None:
         row = Person(account_id=info.account_id, source=info.source, updated_at=clock.now())
         session.add(row)
     elif row.source in _HUMAN_SOURCES and info.source not in _HUMAN_SOURCES:
         return row
+    upn = (info.upn or "").strip() or None
+    if upn != row.upn:
+        row.directory_name = None  # what the directory said belonged to the previous UPN
+    row.upn = upn
+    row.updated_at = clock.now()
+    if not info.display_name.strip() and (row.display_name or "").strip():
+        return row
     row.display_name = info.display_name.strip()
     # Always together with the name: parts left over from an earlier name would be wrong.
     row.given_name = (info.given_name or "").strip() or None
     row.surname = (info.surname or "").strip() or None
     row.email = (info.email or "").strip() or None
-    row.upn = (info.upn or "").strip() or None
     row.department = (info.department or "").strip() or None
     row.source = info.source
-    row.updated_at = clock.now()
     return row
 
 
@@ -62,18 +80,46 @@ _SURNAME_PARTICLES = frozenset(
 )
 
 
+# Academic titles and degrees are not part of the name used for files and folders.
+_TITLES = frozenset(
+    {"dr", "ddr", "mag", "mmag", "prof", "univ", "priv", "doz", "pd", "di", "ddi", "ing"}
+    | {"dipl", "dipl-ing", "dkfm", "bsc", "msc", "ba", "ma", "mba", "phd", "llm", "bakk"}
+    | {"beng", "meng", "bed", "med", "mas", "msc", "llb"}
+)
+_BARE_TITLES = frozenset({"DI", "DDI", "Dr", "DDr", "Mag", "MMag", "Prof", "Ing"})  # without "."
+
+
+def _is_title(word: str) -> bool:
+    return word.strip(".,").lower().replace(".", "") in _TITLES
+
+
+def _without_leading_titles(words: list[str]) -> list[str]:
+    # A leading word only counts as a title with its dot ("Dr.", "Dipl.-Ing.") or in the usual
+    # spelling without one ("DI"): "Li Ma" must keep both words.
+    while len(words) > 1 and (
+        (words[0].endswith(".") and _is_title(words[0])) or words[0] in _BARE_TITLES
+    ):
+        words = words[1:]
+    return words
+
+
 def split_name(display_name: str) -> tuple[str, str]:
     """``(first names, last name)`` from a display name.
 
-    Accepts "Max Muster" and "Muster, Max". The last word is the surname, together with any
-    particles directly in front of it. A guess: where first and last name are known separately
-    (Entra ID, CSV, admin form), ``name_parts`` uses those instead.
+    Accepts "Max Muster" and "Muster, Max"; ignores titles ("Dr.", ", MSc") and bracketed
+    additions ("(Extern)"). The last word is the surname, together with any particles directly
+    in front of it. A guess: where first and last name are known separately (Entra ID, CSV,
+    admin form), ``name_parts`` uses those instead.
     """
-    name = " ".join(display_name.split())
+    name = " ".join(re.sub(r"\([^)]*\)", " ", display_name).split())
     if "," in name:
-        last, _, first = name.partition(",")
-        return first.strip(), last.strip()
-    words = name.split(" ")
+        left, _, right = name.partition(",")
+        after = right.split()
+        if after and all(_is_title(word) for word in after):
+            name = left.strip()  # "Max Muster, MSc": degrees, not "Nachname, Vorname"
+        else:
+            return " ".join(_without_leading_titles(after)), left.strip()
+    words = _without_leading_titles(name.split(" "))
     start = len(words) - 1
     while start > 0 and words[start - 1].lower() in _SURNAME_PARTICLES:
         start -= 1
@@ -127,6 +173,8 @@ def parse_persons_csv(
             errors.append(f"Zeile {line}: {missing} fehlt")
         elif row.get("email") and not _EMAIL.match(row["email"]):
             errors.append(f"Zeile {line}: E-Mail-Adresse ist ungültig")
+        elif row.get("upn") and not is_valid_upn(row["upn"]):
+            errors.append(f"Zeile {line}: UPN ist ungültig")
         elif too_long := [c for c, limit in CSV_LIMITS.items() if len(row.get(c, "")) > limit]:
             errors.append(f"Zeile {line}: {too_long[0]} ist zu lang")
         else:
@@ -245,6 +293,10 @@ def _profile(person: Person) -> tuple[str | None, ...]:
     )
 
 
+MAX_CONSECUTIVE_DIRECTORY_FAILURES = 5
+DIRECTORY_LOOKUP_TIMEOUT_SECONDS = 20.0
+
+
 async def enrich_from_directory(
     session_factory: SessionFactory,
     directory: Directory,
@@ -253,8 +305,11 @@ async def enrich_from_directory(
 ) -> int:
     """Complete mapped persons (account id <-> UPN) from Entra ID. Returns how many changed.
 
-    The directory is the source for the name and, if it returns one, the department. An e-mail
-    address is only filled in when none is maintained.
+    The directory supplies the name only while the entry has none, or still carries the name
+    the directory supplied earlier (so a rename in Entra ID follows). A name typed in by the IT
+    that differs from the directory is left alone and shown as a mismatch on the admin page: a
+    mistyped UPN must not turn one person into another. With the name come first and last name
+    and the department; an e-mail address is only filled in when none is maintained.
     """
     with session_scope(session_factory) as session:
         query = select(Person.account_id, Person.upn).where(
@@ -265,28 +320,45 @@ async def enrich_from_directory(
         mapped = [(account_id, upn) for account_id, upn in session.execute(query) if upn]
 
     updated = 0
+    failures = 0
     for account_id, upn in mapped:
-        try:
-            user = await directory.lookup(upn)
-        except PersonLookupError as exc:
-            log_event(log, "person.directory_failed", logging.WARNING, status=exc.status_code)
-            if exc.status_code in (401, 403):
-                break  # permission or credentials are missing: every further call fails the same
+        if not is_valid_upn(upn):
             continue
+        try:
+            async with asyncio.timeout(DIRECTORY_LOOKUP_TIMEOUT_SECONDS):
+                user = await directory.lookup(upn)
+        except (PersonLookupError, TimeoutError) as exc:
+            status = getattr(exc, "status_code", None)
+            failures += 1
+            log_event(log, "person.directory_failed", logging.WARNING, status=status)
+            if status in (401, 403, 429) or failures >= MAX_CONSECUTIVE_DIRECTORY_FAILURES:
+                # Missing permission, throttling or an outage: every further call would fail
+                # the same way. The next daily run tries again.
+                break
+            continue
+        failures = 0
         if user is None:
             continue
         with session_scope(session_factory) as session:
             person = session.get(Person, account_id)
-            if person is None:
-                continue
+            if person is None or person.upn != upn:
+                continue  # removed or re-mapped while the directory was answering
             before = _profile(person)
-            person.display_name = user.display_name or person.display_name
-            person.email = person.email or user.email
-            person.department = user.department or person.department
-            if user.surname:
-                person.given_name, person.surname = user.given_name, user.surname
+            current = (person.display_name or "").strip()
+            if not current or current == person.directory_name:
+                person.display_name = user.display_name or person.display_name
+                # Parts and name always from the same source: none is better than stale ones.
+                person.given_name, person.surname = (
+                    (user.given_name, user.surname) if user.surname else (None, None)
+                )
+                person.email = person.email or user.email
+                person.department = user.department or person.department
+            person.directory_name = user.display_name
             if _profile(person) != before:
                 person.updated_at = clock.now()
+                write_audit(
+                    session, clock, SYSTEM, "person_directory_applied", account_id=account_id
+                )
                 updated += 1
     if updated:
         log_event(log, "person.directory_updated", count=updated)

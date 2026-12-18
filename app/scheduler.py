@@ -13,7 +13,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 from app.context import AppContext
 from app.logging_setup import log_event
 from app.services.cleanup import run_cleanup
-from app.services.people import enrich_from_directory, resolve_missing_persons
+from app.services.people import resolve_missing_persons
 
 log = logging.getLogger(__name__)
 
@@ -69,13 +69,8 @@ def build_scheduler(ctx: AppContext) -> AsyncIOScheduler:
     )
 
     if ctx.directory is not None:
-        directory = ctx.directory
-
-        async def reconcile_persons() -> None:
-            await enrich_from_directory(ctx.sessions, directory, ctx.clock)
-
         scheduler.add_job(
-            _safe("persons.entra", reconcile_persons),
+            _safe("persons.entra", ctx.reconcile_persons),
             IntervalTrigger(hours=24),
             id="persons.entra",
             next_run_time=datetime.now(UTC),

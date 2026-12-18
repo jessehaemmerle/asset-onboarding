@@ -2,7 +2,7 @@
 
 Checks what cannot be seen from ``/healthz``: the configuration loads, the data directory is
 writable, and a PDF can be rendered in this environment (Pango, fonts, read-only file system).
-Nothing is stored and no external service is contacted.
+Nothing is created or stored and no external service is contacted.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 
 from app.db.models import Protocol, ProtocolItem
-from app.settings import Settings, load_app_config, load_texts
+from app.settings import Settings, load_app_config, load_texts, production_problems
 
 
 def _sample_signature() -> bytes:
@@ -92,8 +92,14 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     settings: Settings = state["settings"]  # type: ignore[assignment]
 
+    def start_conditions() -> None:
+        problems = production_problems(settings, state["config"])  # type: ignore[arg-type]
+        if problems:
+            raise RuntimeError("; ".join(problems))
+
     def data_directory() -> None:
-        settings.data_dir.mkdir(parents=True, exist_ok=True)
+        if not settings.data_dir.is_dir():
+            raise FileNotFoundError(f"{settings.data_dir} fehlt")
         with tempfile.NamedTemporaryFile(dir=settings.data_dir, suffix=".tmp"):
             pass
 
@@ -111,6 +117,7 @@ def main(argv: list[str] | None = None) -> int:
             raise RuntimeError("no PDF produced")
         return f"{len(document) // 1024} kB"
 
+    check("Startbedingungen", start_conditions)
     check("Datenverzeichnis beschreibbar", data_directory)
     check("PDF-Erzeugung", pdf)
     return 1 if failed else 0

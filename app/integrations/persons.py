@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -28,6 +29,17 @@ class PersonInfo:
     source: str = "manual"  # manual | csv | jira
     given_name: str | None = None
     surname: str | None = None
+
+
+_UPN = re.compile(r"[^\s/\\?@]+@[^\s/\\?#@]+")
+
+
+def is_valid_upn(upn: str) -> bool:
+    """``local@domain`` without anything that could change the request path.
+
+    Guest UPNs contain ``#EXT#`` in the local part, so ``#`` is allowed there.
+    """
+    return len(upn) <= 320 and _UPN.fullmatch(upn) is not None
 
 
 class PersonLookupError(Exception):

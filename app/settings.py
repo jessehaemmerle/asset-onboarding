@@ -157,6 +157,14 @@ class Settings(BaseSettings):
         return self
 
     @property
+    def graph_configured(self) -> bool:
+        """Tenant, client and a credential are all there (always true with ENV=prod)."""
+        has_cert = self.graph_client_cert_path and self.graph_client_cert_thumbprint
+        return bool(
+            self.graph_tenant_id and self.graph_client_id and (self.graph_client_secret or has_cert)
+        )
+
+    @property
     def is_dev(self) -> bool:
         return self.env == "dev"
 

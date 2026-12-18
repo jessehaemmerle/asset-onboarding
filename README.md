@@ -197,11 +197,27 @@ und UPN zu pflegen (`account_id;display_name;upn` mit leerem Namen).
 | `basic` | Name, Mail | `User.ReadBasic.All` |
 | `off` | nichts | keine |
 
-Entra ID ist dabei die Quelle für den Namen und, falls geliefert, die Abteilung; eine von Hand
-gepflegte E-Mail-Adresse bleibt stehen. `User.Read.All` erlaubt der App, die Profile **aller**
-Benutzer des Mandanten zu lesen; die App fragt nur die hinterlegten UPNs ab. Fehlt die
-Berechtigung, bricht der Abgleich nach dem ersten Fehler ab (Log-Event
-`person.directory_failed`) und alles andere läuft weiter.
+Regeln des Abgleichs:
+
+- Entra ID liefert den Namen nur, solange der Eintrag keinen hat oder noch den zuletzt aus Entra
+  übernommenen trägt (eine Umbenennung in Entra zieht also nach). Mit dem Namen kommen Vor- und
+  Nachname sowie die Abteilung; eine gepflegte E-Mail-Adresse bleibt stehen.
+- Ein von Hand eingetragener Name, der von Entra abweicht, wird **nicht** überschrieben. Die
+  Personenliste zeigt dann „Entra ID nennt für diesen UPN …“, damit ein vertippter UPN auffällt.
+  Zum Übernehmen den Namen leeren und speichern. Doppelt vergebene UPNs werden ebenfalls markiert.
+- Eine Zeile nur mit Konto-ID und UPN setzt den UPN und löscht nichts, was schon bekannt ist.
+- Schlägt die Abfrage fehl (fehlende Berechtigung, Drosselung, Ausfall), bricht der Lauf ab
+  (Log-Event `person.directory_failed`); alles andere läuft weiter, der nächste Lauf folgt am
+  nächsten Tag oder beim nächsten Speichern.
+
+`User.Read.All` erlaubt der App, die Profile **aller** Benutzer des Mandanten zu lesen; die App
+fragt nur die hinterlegten UPNs einzeln ab.
+
+**Vor- und Nachname:** Dateiname und SharePoint-Ordner heißen `Nachname_Vorname`. Kommen Vor- und
+Nachname getrennt aus Entra ID, der CSV (`given_name;surname`) oder dem Formular, gelten diese.
+Sonst wird der Anzeigename zerlegt: letztes Wort samt Zusätzen wie „van der“ oder „von“ ist der
+Nachname; Titel („Dr.“, „, MSc“) und Klammerzusätze („(Extern)“) zählen nicht mit. Jedes
+Protokoll speichert beides beim Anlegen, spätere Änderungen an der Person benennen nichts um.
 
 ## Deployment
 
@@ -209,7 +225,7 @@ Berechtigung, bricht der Abgleich nach dem ersten Fehler ab (Log-Event
 cp .env.example .env    # ENV=prod, alle Werte ausfüllen; chmod 600 .env
 docker compose up -d --build
 curl -s http://127.0.0.1:8000/healthz    # {"status":"ok"}
-docker compose exec app python -m app.selfcheck   # Konfiguration, Datenverzeichnis, PDF-Erzeugung
+docker compose exec app python -m app.selfcheck   # Konfiguration, Startbedingungen, Datenverzeichnis, PDF
 ```
 
 - Der Container lauscht nur auf `127.0.0.1:8000`; davor steht der vorhandene nginx mit internem

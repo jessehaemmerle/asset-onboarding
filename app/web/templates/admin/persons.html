@@ -67,7 +67,11 @@
     <tbody>
       {% for person in persons %}
       <tr>
-        <td>{% if person.display_name %}<a href="/people/{{ person.account_id | urlencode }}">{{ person.display_name }}</a>{% else %}<span class="is-bad">Name fehlt</span>{% if person.upn %} ({{ person.upn }} in Entra ID nicht gefunden){% endif %}{% endif %}</td>
+        <td>
+          {% if person.display_name %}<a href="/people/{{ person.account_id | urlencode }}">{{ person.display_name }}</a>{% else %}<span class="is-bad">Name fehlt</span>{% if person.upn %} (noch nicht aus Entra ID ergänzt){% endif %}{% endif %}
+          {% if person.display_name and person.directory_name and person.directory_name != person.display_name %}<small class="is-bad">Entra ID nennt für diesen UPN „{{ person.directory_name }}“. UPN prüfen; zum Übernehmen den Namen leeren und speichern.</small>{% endif %}
+          {% if person.upn and person.upn | lower in shared_upns %}<small class="is-bad">UPN mehrfach vergeben: {{ person.upn }}</small>{% endif %}
+        </td>
         <td>{{ person.email or "–" }}</td>
         <td>{{ person.department or "–" }}</td>
         <td>{{ {"manual": "manuell", "csv": "CSV", "jira": "Jira"}.get(person.source, person.source) }}</td>

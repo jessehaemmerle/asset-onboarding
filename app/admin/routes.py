@@ -16,12 +16,11 @@ from app.auth.session import ItUser
 from app.context import get_ctx
 from app.db.models import AuditLog, Person, Protocol
 from app.db.session import session_scope
-from app.integrations.persons import PersonInfo
+from app.integrations.persons import PersonInfo, is_valid_upn
 from app.logging_setup import log_event
 from app.services.audit import write_audit
 from app.services.pdf import local_pdf_path
 from app.services.people import (
-    enrich_from_directory,
     parse_persons_csv,
     resolve_missing_persons,
     unknown_assignees,
@@ -137,12 +136,18 @@ def _render_persons(
 ) -> Response:
     ctx = get_ctx(request)
     person = session.get(Person, edit) if edit else None
+    persons = session.scalars(select(Person).order_by(func.casefold(Person.display_name))).all()
+    upn_counts: dict[str, int] = {}
+    for entry in persons:
+        if entry.upn:
+            upn_counts[entry.upn.casefold()] = upn_counts.get(entry.upn.casefold(), 0) + 1
     return ctx.render(
         request,
         "admin/persons.html",
         status_code=422 if errors else 200,
         unknown=unknown_assignees(session),
-        persons=session.scalars(select(Person).order_by(func.casefold(Person.display_name))).all(),
+        persons=persons,
+        shared_upns={upn for upn, count in upn_counts.items() if count > 1},
         errors=errors or [],
         notice=request.query_params.get("notice", ""),
         resolver=ctx.settings.person_resolver,
@@ -202,6 +207,8 @@ async def save_person(
         raise HTTPException(422, message)
     if email and not _EMAIL.match(email):
         raise HTTPException(422, "Die E-Mail-Adresse ist ungültig.")
+    if upn and not is_valid_upn(upn):
+        raise HTTPException(422, "Der UPN ist ungültig (erwartet: name@domain).")
     with session_scope(ctx.sessions) as session:
         upsert_person(
             session,
@@ -218,8 +225,9 @@ async def save_person(
             ctx.clock,
         )
         write_audit(session, ctx.clock, user.upn, "person_saved", account_id=account_id)
-    if ctx.directory is not None and upn:
-        await enrich_from_directory(ctx.sessions, ctx.directory, ctx.clock, [account_id])
+    if upn:
+        # One lookup; a slow or failing directory delays the redirect, the entry is saved already.
+        await ctx.reconcile_persons([account_id])
     return RedirectResponse("/admin/persons?notice=saved", status_code=303)
 
 
@@ -246,9 +254,5 @@ async def import_persons(request: Request, user: User, file: UploadFile) -> Resp
         write_audit(session, ctx.clock, user.upn, "persons_imported", count=len(people))
     if ctx.directory is not None:
         # Possibly hundreds of lookups: in the background, the page shows the result on reload.
-        ctx.spawn(
-            enrich_from_directory(
-                ctx.sessions, ctx.directory, ctx.clock, [p.account_id for p in people if p.upn]
-            )
-        )
+        ctx.spawn(ctx.reconcile_persons([p.account_id for p in people if p.upn]))
     return RedirectResponse("/admin/persons?notice=imported", status_code=303)

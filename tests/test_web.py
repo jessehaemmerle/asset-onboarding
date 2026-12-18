@@ -996,3 +996,44 @@ def test_first_and_last_name_can_be_maintained_separately(app: App) -> None:
     edit = app.get(f"/admin/persons?edit={ACCOUNT}").text
     assert 'name="surname"' in edit
     assert 'value="van der Berg"' in edit
+
+
+def test_admin_warns_about_directory_mismatch_and_shared_upns(
+    entra_app: tuple[App, FakeDirectory],
+) -> None:
+    app, _ = entra_app
+    app.post(
+        "/admin/persons",
+        {"account_id": ACCOUNT, "display_name": "Erika Anders", "upn": "max@example.test"},
+    )
+    app.post(
+        "/admin/persons", {"account_id": "acc-2", "display_name": "", "upn": "max@example.test"}
+    )
+
+    page = app.get("/admin/persons").text
+
+    assert "Erika Anders" in page  # unchanged
+    assert "Entra ID nennt für diesen UPN „Max Muster“" in page
+    assert "UPN mehrfach vergeben" in page
+    with session_scope(app.ctx.sessions) as session:
+        actions = [a.action for a in session.scalars(select(AuditLog))]
+    assert "person_directory_applied" in actions  # acc-2 took its name from the directory
+
+
+def test_invalid_upn_is_rejected_by_the_form(entra_app: tuple[App, FakeDirectory]) -> None:
+    app, directory = entra_app
+
+    response = app.post(
+        "/admin/persons", {"account_id": ACCOUNT, "display_name": "Max", "upn": ".."}
+    )
+
+    assert response.status_code == 422
+    assert directory.calls == []
+
+
+def test_dev_starts_with_incomplete_graph_settings(tmp_path: Path, clock: FakeClock) -> None:
+    settings = make_settings(tmp_path, graph_tenant_id="tenant", graph_client_id="client")
+
+    with TestClient(create_app(settings, clock=clock)) as client:
+        assert client.get("/healthz").status_code == 200
+        assert client.app.state.ctx.directory is None  # type: ignore[attr-defined]

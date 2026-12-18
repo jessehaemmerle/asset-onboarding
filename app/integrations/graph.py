@@ -17,7 +17,7 @@ from urllib.parse import quote
 import httpx
 
 from app.integrations.mail import MailError, MailMessage
-from app.integrations.persons import DirectoryUser, PersonLookupError
+from app.integrations.persons import DirectoryUser, PersonLookupError, is_valid_upn
 from app.logging_setup import log_event
 
 log = logging.getLogger(__name__)
@@ -254,6 +254,9 @@ class EntraDirectory:
             self._select.append("department")
 
     async def lookup(self, upn: str) -> DirectoryUser | None:
+        if not is_valid_upn(upn):
+            # "." or ".." would be normalised to /users (the whole tenant) or beyond.
+            raise PersonLookupError("not a valid UPN")
         try:
             data = await self._graph.get_user(upn, self._select)
         except GraphError as exc:

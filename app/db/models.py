@@ -119,6 +119,9 @@ class Person(Base):
     display_name: Mapped[str] = mapped_column(String(200), default="")
     given_name: Mapped[str | None] = mapped_column(String(200))  # optional; else split the name
     surname: Mapped[str | None] = mapped_column(String(200))
+    # What Entra ID last answered for the UPN. The name is only taken from the directory while
+    # it is empty or still equal to this value; a differing typed name is shown as a mismatch.
+    directory_name: Mapped[str | None] = mapped_column(String(200))
     email: Mapped[str | None] = mapped_column(String(320))
     upn: Mapped[str | None] = mapped_column(String(320))
     department: Mapped[str | None] = mapped_column(String(200))

@@ -215,6 +215,17 @@ def test_csv_import_requires_the_header() -> None:
         ("Leonardo da Vinci", ("Leonardo", "da Vinci")),
         ("von Trapp", ("", "von Trapp")),
         ("Jan de", ("Jan", "de")),
+        ("Dr. Max Muster", ("Max", "Muster")),
+        ("Mag. Dr. Anna Maria Huber", ("Anna Maria", "Huber")),
+        ("Dipl.-Ing. Max Muster", ("Max", "Muster")),
+        ("DI Max Muster", ("Max", "Muster")),
+        ("Max Muster, MSc", ("Max", "Muster")),
+        ("Mag. Anna Huber, MBA", ("Anna", "Huber")),
+        ("Max Muster, BSc MSc", ("Max", "Muster")),
+        ("Muster Max (Extern)", ("Muster", "Max")),
+        ("Muster, Dr. Max", ("Max", "Muster")),
+        ("Li Ma", ("Li", "Ma")),
+        ("Dr.", ("", "Dr.")),
         ("  Jürgen   Österreicher ", ("Jürgen", "Österreicher")),
     ],
 )
@@ -315,7 +326,73 @@ async def test_directory_fills_name_and_department_for_mapped_upns(
     assert people(session_factory)[A2].display_name == "Ohne Upn"
 
 
-async def test_directory_keeps_a_maintained_email_and_missing_values(
+async def test_typed_name_is_never_replaced_by_a_differing_directory_entry(
+    session_factory: SessionFactory, clock: FakeClock
+) -> None:
+    """A mistyped UPN must not silently turn Max into somebody else."""
+    from app.integrations.persons import DirectoryUser
+    from app.services.people import enrich_from_directory
+
+    with session_scope(session_factory) as session:
+        upsert_person(
+            session,
+            PersonInfo(
+                A1, "Max Muster", "max@example.test", "moritz.anders@example.test", "Brauerei"
+            ),
+            clock,
+        )
+    directory = StubDirectory(
+        {
+            "moritz.anders@example.test": DirectoryUser(
+                "Moritz Anders", "moritz.anders@example.test", "Vertrieb", "Moritz", "Anders"
+            )
+        }
+    )
+
+    assert await enrich_from_directory(session_factory, directory, clock) == 0
+
+    person = people(session_factory)[A1]
+    assert (person.display_name, person.email, person.department) == (
+        "Max Muster",
+        "max@example.test",
+        "Brauerei",
+    )
+    assert (person.given_name, person.surname) == (None, None)
+    assert person.directory_name == "Moritz Anders"  # kept for the warning on the admin page
+
+
+async def test_adopted_name_follows_the_directory_until_someone_edits_it(
+    session_factory: SessionFactory, clock: FakeClock
+) -> None:
+    from app.integrations.persons import DirectoryUser
+    from app.services.people import enrich_from_directory
+
+    with session_scope(session_factory) as session:
+        upsert_person(session, PersonInfo(A1, "", upn="anna@example.test"), clock)
+    directory = StubDirectory(
+        {
+            "anna@example.test": DirectoryUser(
+                "Anna Muster", "anna@example.test", "Labor", "Anna", "Muster"
+            )
+        }
+    )
+    await enrich_from_directory(session_factory, directory, clock)
+
+    # Renamed in Entra ID, and this time without separate name parts.
+    directory.users["anna@example.test"] = DirectoryUser("Anna Neu", "anna@example.test", "Labor")
+    assert await enrich_from_directory(session_factory, directory, clock) == 1
+    person = people(session_factory)[A1]
+    assert person.display_name == "Anna Neu"
+    assert (person.given_name, person.surname) == (None, None)  # not filed under "Muster" any more
+
+    with session_scope(session_factory) as session:  # corrected by hand
+        upsert_person(session, PersonInfo(A1, "Anna Neu-Muster", upn="anna@example.test"), clock)
+    directory.users["anna@example.test"] = DirectoryUser("Anna Ganzneu", None, None)
+    assert await enrich_from_directory(session_factory, directory, clock) == 0
+    assert people(session_factory)[A1].display_name == "Anna Neu-Muster"
+
+
+async def test_directory_keeps_a_maintained_email(
     session_factory: SessionFactory, clock: FakeClock
 ) -> None:
     from app.integrations.persons import DirectoryUser
@@ -324,7 +401,7 @@ async def test_directory_keeps_a_maintained_email_and_missing_values(
     with session_scope(session_factory) as session:
         upsert_person(
             session,
-            PersonInfo(A1, "Alt", "gepflegt@example.test", "max@example.test", "Vertrieb"),
+            PersonInfo(A1, "", "gepflegt@example.test", "max@example.test", "Vertrieb"),
             clock,
         )
     directory = StubDirectory(
@@ -334,10 +411,101 @@ async def test_directory_keeps_a_maintained_email_and_missing_values(
     await enrich_from_directory(session_factory, directory, clock)
 
     person = people(session_factory)[A1]
-    assert person.display_name == "Max Muster"  # the directory is the source for the name
+    assert person.display_name == "Max Muster"
     assert person.email == "gepflegt@example.test"  # an address typed in by the IT stays
     assert person.department == "Vertrieb"  # "basic" mode returns no department: keep ours
     assert await enrich_from_directory(session_factory, directory, clock) == 0  # nothing new
+
+
+def test_row_with_only_a_upn_never_erases_what_is_known(
+    session_factory: SessionFactory, clock: FakeClock
+) -> None:
+    with session_scope(session_factory) as session:
+        upsert_person(
+            session,
+            PersonInfo(
+                A1, "Max Muster", "max@example.test", None, "Brauerei", "manual", "Max", "Muster"
+            ),
+            clock,
+        )
+        person = upsert_person(
+            session, PersonInfo(A1, "", upn="max@example.test", source="csv"), clock
+        )
+
+        assert (person.display_name, person.email, person.department, person.upn) == (
+            "Max Muster",
+            "max@example.test",
+            "Brauerei",
+            "max@example.test",
+        )
+        assert (person.given_name, person.surname) == ("Max", "Muster")
+
+
+async def test_answer_for_an_outdated_upn_is_discarded(
+    session_factory: SessionFactory, clock: FakeClock
+) -> None:
+    from app.integrations.persons import DirectoryUser
+    from app.services.people import enrich_from_directory
+
+    with session_scope(session_factory) as session:
+        upsert_person(session, PersonInfo(A1, "", upn="falsch@example.test"), clock)
+
+    class Slow:
+        async def lookup(self, upn: str) -> DirectoryUser:
+            with session_scope(session_factory) as session:  # corrected while Graph is answering
+                upsert_person(session, PersonInfo(A1, "", upn="richtig@example.test"), clock)
+            return DirectoryUser("Falsche Person", None, None)
+
+    assert await enrich_from_directory(session_factory, Slow(), clock) == 0
+    assert people(session_factory)[A1].display_name == ""
+
+
+async def test_run_stops_when_the_directory_keeps_failing_or_throttles(
+    session_factory: SessionFactory, clock: FakeClock
+) -> None:
+    from app.services.people import enrich_from_directory
+
+    upns = [f"p{i}@x.test" for i in range(30)]
+    with session_scope(session_factory) as session:
+        for index, upn in enumerate(upns):
+            upsert_person(session, PersonInfo(f"acc-{index:02d}", "", upn=upn), clock)
+
+    down = StubDirectory({}, fail=dict.fromkeys(upns, 503))
+    await enrich_from_directory(session_factory, down, clock)
+    assert len(down.calls) == 5  # an outage must not mean thousands of 60 s timeouts
+
+    throttled = StubDirectory({}, fail=dict.fromkeys(upns, 429))
+    await enrich_from_directory(session_factory, throttled, clock)
+    assert len(throttled.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("upn", "valid"),
+    [
+        ("max.muster@example.test", True),
+        ("max_gmail.com#EXT#@tenant.onmicrosoft.com", True),
+        (".", False),
+        ("..", False),
+        ("delta", False),
+        ("max@", False),
+        ("@example.test", False),
+        ("a/b@example.test", False),
+        ("a b@example.test", False),
+        ("a@b@example.test", False),
+        ("a?x=1@example.test", False),
+        ("", False),
+    ],
+)
+def test_upn_validation(upn: str, valid: bool) -> None:
+    from app.integrations.persons import is_valid_upn
+
+    assert is_valid_upn(upn) is valid
+
+
+def test_csv_rejects_invalid_upns() -> None:
+    _, errors = parse_persons_csv(f"account_id;display_name;upn\n{A1};Max Muster;..\n")
+
+    assert errors == ["Zeile 2: UPN ist ungültig"]
 
 
 async def test_directory_failures_skip_one_person_but_missing_permission_stops_the_run(

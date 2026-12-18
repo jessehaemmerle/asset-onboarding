@@ -1,8 +1,8 @@
-"""name parts
+"""name parts and directory name
 
-Revision ID: fd13110a695c
+Revision ID: 670a3a054ad7
 Revises: 1f250257ebab
-Create Date: 2026-12-18 22:26:56.941525
+Create Date: 2026-12-18 22:44:04.981550
 """
 
 from collections.abc import Sequence
@@ -10,7 +10,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "fd13110a695c"
+revision: str = "670a3a054ad7"
 down_revision: str | None = "1f250257ebab"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -21,6 +21,7 @@ def upgrade() -> None:
     with op.batch_alter_table("person", schema=None) as batch_op:
         batch_op.add_column(sa.Column("given_name", sa.String(length=200), nullable=True))
         batch_op.add_column(sa.Column("surname", sa.String(length=200), nullable=True))
+        batch_op.add_column(sa.Column("directory_name", sa.String(length=200), nullable=True))
 
     with op.batch_alter_table("protocol", schema=None) as batch_op:
         batch_op.add_column(sa.Column("employee_given_name", sa.String(length=200), nullable=True))
@@ -36,6 +37,7 @@ def downgrade() -> None:
         batch_op.drop_column("employee_given_name")
 
     with op.batch_alter_table("person", schema=None) as batch_op:
+        batch_op.drop_column("directory_name")
         batch_op.drop_column("surname")
         batch_op.drop_column("given_name")
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -38,6 +38,7 @@ from app.integrations.persons import (
 from app.integrations.smtp import SmtpMailTransport
 from app.services.audit import write_audit
 from app.services.outbox import DryRunUploader, Outbox, Uploader
+from app.services.people import enrich_from_directory
 from app.services.sync import SyncService
 from app.settings import AppConfig, Settings, Texts, load_app_config, load_texts
 from app.templating import build_environment
@@ -63,6 +64,7 @@ class AppContext:
     directory: Directory | None = None  # Entra reconciliation, if switched on
     closers: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
     _tasks: set[asyncio.Task[object]] = field(default_factory=set)
+    _directory_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     def render(
         self, request: Request, name: str, status_code: int = 200, **context: Any
@@ -91,12 +93,27 @@ class AppContext:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def wait_background(self) -> None:
-        while self._tasks:
-            await asyncio.gather(*self._tasks, return_exceptions=True)
+    async def wait_background(self, grace_seconds: float | None = None) -> None:
+        """Wait for background work; with a grace period, cancel what still runs after it."""
+        if not self._tasks:
+            return
+        _, pending = await asyncio.wait(set(self._tasks), timeout=grace_seconds)
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+
+    async def reconcile_persons(self, account_ids: Sequence[str] | None = None) -> int:
+        """Entra reconciliation, one run at a time (daily job, after saving, after an import)."""
+        if self.directory is None:
+            return 0
+        async with self._directory_lock:
+            return await enrich_from_directory(
+                self.sessions, self.directory, self.clock, account_ids
+            )
 
     async def aclose(self) -> None:
-        await self.wait_background()
+        await self.wait_background(grace_seconds=10)  # shutdown must not hang on a slow directory
         await self.outbox.wait_idle()  # let an upload or mail in flight finish
         for closer in self.closers:
             await closer()
@@ -208,12 +225,7 @@ def build_context(
             mailer = ConsoleMailTransport()
 
     mode = config.persons.entra_enrichment
-    if (
-        directory is None
-        and mode != "off"
-        and settings.graph_tenant_id
-        and settings.graph_client_id
-    ):
+    if directory is None and mode != "off" and settings.graph_configured:
         directory = EntraDirectory(graph_client(), include_department=mode == "full")
 
     outbox = Outbox(
