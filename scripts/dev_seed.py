@@ -12,13 +12,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.clock import SystemClock  # noqa: E402
-from app.db.migrate import upgrade_to_head  # noqa: E402
-from app.db.models import AssetCache  # noqa: E402
-from app.db.session import create_db_engine, create_session_factory, session_scope  # noqa: E402
-from app.integrations.persons import PersonInfo  # noqa: E402
-from app.services.people import upsert_person  # noqa: E402
-from app.settings import Settings  # noqa: E402
+from app.clock import SystemClock
+from app.db.migrate import upgrade_to_head
+from app.db.models import AssetCache
+from app.db.session import create_db_engine, create_session_factory, session_scope
+from app.integrations.persons import PersonInfo
+from app.services.people import upsert_person
+from app.settings import Settings
 
 PEOPLE = [
     ("712020:00000000-0000-4000-8000-000000000001", "Jürgen Österreicher", "Abfüllung"),
@@ -51,13 +51,26 @@ def main() -> int:
             email = f"person{index}@example.invalid"
             upsert_person(session, PersonInfo(account, name, email, department=department), clock)
         for asset_id, tag, name, model, serial, category, owner in ASSETS:
-            row = session.get(AssetCache, asset_id) or AssetCache(asset_id=asset_id, synced_at=clock.now())
+            row = session.get(AssetCache, asset_id) or AssetCache(
+                asset_id=asset_id, synced_at=clock.now()
+            )
             row.asset_tag, row.name, row.model_name = tag, name, model
             row.serial, row.category_name, row.status_name = serial, category, "Deployable"
             row.assigned_to = PEOPLE[owner][0] if owner is not None else None
             row.synced_at = clock.now()
             session.add(row)
-        session.add(AssetCache(asset_id=9, asset_tag="MB-00009", name="Dockingstation", model_name="Lenovo USB-C Dock", serial="DK99", category_name="Zubehör", assigned_to="712020:00000000-0000-4000-8000-000000000099", synced_at=clock.now()))
+        session.add(
+            AssetCache(
+                asset_id=9,
+                asset_tag="MB-00009",
+                name="Dockingstation",
+                model_name="Lenovo USB-C Dock",
+                serial="DK99",
+                category_name="Zubehör",
+                assigned_to="712020:00000000-0000-4000-8000-000000000099",
+                synced_at=clock.now(),
+            )
+        )
     engine.dispose()
     print(f"{len(PEOPLE)} Personen und {len(ASSETS) + 1} Geräte in {settings.database_url}")
     return 0

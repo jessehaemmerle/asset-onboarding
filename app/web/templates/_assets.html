@@ -26,6 +26,9 @@
   {% if locked %}
   <p class="asset-info">Bereits protokolliert</p>
   {% else %}
+  {% if candidate.returned_pending %}
+  <p class="asset-info is-pending">Laut Protokoll {{ candidate.returned_number or "" }} zurückgegeben, in AssetIT noch nicht eingecheckt. Nur ankreuzen, wenn das Gerät heute wieder ausgegeben wird.</p>
+  {% endif %}
   <input class="asset-note" type="text" name="out_note_{{ asset.asset_id }}" value="{{ state.out_note.get(asset.asset_id, '') }}" placeholder="Bemerkung" maxlength="500" aria-label="Bemerkung zu {{ asset.asset_tag }}">
   {% endif %}
 </li>

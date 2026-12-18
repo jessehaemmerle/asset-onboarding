@@ -147,9 +147,15 @@ async def auth_callback(request: Request) -> Response:
 
 @router.post("/logout", include_in_schema=False)
 async def logout(request: Request) -> Response:
-    from app.auth.session import locked_protocol_id
+    from app.context import get_ctx
+    from app.db.session import session_scope
+    from app.services.protocols import locked_protocol
 
-    if locked_protocol_id(request) is not None:
-        return RedirectResponse("/sign", status_code=303)  # the employee must not log the IT out
+    user = current_user(request)
+    if user is not None:
+        with session_scope(get_ctx(request).sessions) as session:
+            if locked_protocol(session, user.upn) is not None:
+                # The employee must not log the IT out of signature mode.
+                return RedirectResponse("/sign", status_code=303)
     end_session(request)
     return RedirectResponse("/login?reason=logged_out", status_code=303)

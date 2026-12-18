@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from app.auth.oidc import AccessDenied, safe_next_path, user_from_claims
@@ -17,7 +19,7 @@ CLAIMS = {
 def test_pin_hash_roundtrip() -> None:
     stored = hash_pin("482913")
 
-    assert stored.startswith("scrypt$")
+    assert re.fullmatch(r"scrypt:[0-9a-f]{32}:[0-9a-f]{64}", stored)  # no "$": safe in .env files
     assert "482913" not in stored
     assert verify_pin("482913", stored)
     assert not verify_pin("482914", stored)
@@ -27,7 +29,7 @@ def test_pin_hashes_are_salted() -> None:
     assert hash_pin("482913") != hash_pin("482913")
 
 
-@pytest.mark.parametrize("stored", ["", "plain", "scrypt$zz$zz", "scrypt$00", "bcrypt$00$00"])
+@pytest.mark.parametrize("stored", ["", "plain", "scrypt:zz:zz", "scrypt:00", "bcrypt:00:00"])
 def test_malformed_pin_hash_never_verifies(stored: str) -> None:
     assert not verify_pin("1234", stored)
 

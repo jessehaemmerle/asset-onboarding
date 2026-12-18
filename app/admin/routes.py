@@ -9,7 +9,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse, Response
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.auth.session import ItUser
@@ -43,6 +43,7 @@ def admin_page(
     request: Request, user: User, status: str = "", type: str = "", number: str = ""
 ) -> Response:
     ctx = get_ctx(request)
+    sync = ctx.sync.status() if ctx.sync else None  # before our own transaction starts
     with session_scope(ctx.sessions) as session:
         query = select(Protocol).where(Protocol.status != Status.DRAFT)
         if status in Status.__members__:
@@ -54,11 +55,15 @@ def admin_page(
         protocols = session.scalars(query.order_by(Protocol.signed_at.desc()).limit(100)).all()
         failed = session.scalars(
             select(Protocol)
-            .where(Protocol.failed_since.is_not(None))
-            .order_by(Protocol.failed_since)
+            .where(
+                or_(
+                    Protocol.failed_since.is_not(None),
+                    Protocol.status.in_((Status.FAILED_UPLOAD, Status.FAILED_MAIL)),
+                )
+            )
+            .order_by(Protocol.failed_since, Protocol.id)
         ).all()
         audit = session.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(50)).all()
-        sync = ctx.sync.status() if ctx.sync else None
         return ctx.render(
             request,
             "admin/index.html",

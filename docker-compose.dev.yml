@@ -1,0 +1,7 @@
+# Nur zum Ausprobieren ohne Entra ID, SharePoint und Mail:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+# Dev-Modus: Konsolen-Mail, SharePoint-Trockenlauf, IT-PIN 000000. Niemals für den Echtbetrieb.
+services:
+  app:
+    environment:
+      ENV: dev

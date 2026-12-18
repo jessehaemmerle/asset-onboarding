@@ -11,14 +11,14 @@ from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.auth.session import ItUser, lock_for_signature, locked_protocol_id, unlock
-from app.context import AppContext, get_ctx
+from app.auth.session import ItUser
+from app.context import DEV_PIN, AppContext, get_ctx
 from app.db.models import AssetCache, Person, Protocol
 from app.db.session import session_scope
 from app.integrations.assetit import AssetITError
 from app.logging_setup import log_event
 from app.services.audit import write_audit
-from app.services.pdf import create_pdf
+from app.services.pdf import render_and_store_pdf
 from app.services.people import resolve_missing_persons, search_people
 from app.services.protocols import (
     Candidate,
@@ -29,8 +29,11 @@ from app.services.protocols import (
     asset_ref,
     create_draft,
     load_assigned,
+    lock_for_signature,
+    locked_protocol,
     proposal_for,
     sign_protocol,
+    unlock,
 )
 from app.services.signature import SignatureError, validate_signature
 from app.web.deps import require_unlocked, require_user
@@ -92,14 +95,10 @@ def _sync_view(ctx: AppContext) -> dict[str, object]:
 @router.get("/", include_in_schema=False)
 def people_page(request: Request, user: User) -> Response:
     ctx = get_ctx(request)
+    sync = _sync_view(ctx)  # opens its own transaction, so before ours
     with session_scope(ctx.sessions) as session:
         return ctx.render(
-            request,
-            "people.html",
-            step=1,
-            hits=search_people(session, ""),
-            query="",
-            sync=_sync_view(ctx),
+            request, "people.html", step=1, hits=search_people(session, ""), query="", sync=sync
         )
 
 
@@ -143,6 +142,7 @@ def _render_review(
     session: Session,
     person: Person,
     ptype: ProtocolType,
+    sync: dict[str, object],
     state: ReviewState | None = None,
     error: str = "",
 ) -> Response:
@@ -165,7 +165,7 @@ def _render_review(
         extra=extra,
         state=state,
         accessories=ctx.config.accessories,
-        sync=_sync_view(ctx),
+        sync=sync,
         error=error,
     )
 
@@ -176,6 +176,7 @@ def review_page(
 ) -> Response:
     ctx = get_ctx(request)
     kind = _ptype(ptype)
+    sync = _sync_view(ctx)
     with session_scope(ctx.sessions) as session:
         person = _person(session, account_id)
         state: ReviewState | None = None
@@ -183,7 +184,7 @@ def review_page(
             protocol = _own_draft(session, draft, user)
             if protocol.employee_account_id == account_id and protocol.type == kind:
                 state = ReviewState.from_draft(protocol)
-        return _render_review(request, session, person, kind, state)
+        return _render_review(request, session, person, kind, sync, state)
 
 
 @router.post("/people/{account_id}/{ptype}", include_in_schema=False)
@@ -191,6 +192,7 @@ async def create_draft_route(request: Request, user: User, account_id: str, ptyp
     ctx = get_ctx(request)
     kind = _ptype(ptype)
     form = await request.form()
+    sync = _sync_view(ctx)
     with session_scope(ctx.sessions) as session:
         person = _person(session, account_id)
         state: ReviewState | None = None
@@ -208,7 +210,7 @@ async def create_draft_route(request: Request, user: User, account_id: str, ptyp
                 clock=ctx.clock,
             )
         except ProtocolError as exc:
-            return _render_review(request, session, person, kind, state, str(exc))
+            return _render_review(request, session, person, kind, sync, state, str(exc))
         write_audit(session, ctx.clock, user.upn, "draft_created", protocol.id, type=kind.value)
         protocol_id = protocol.id
     return RedirectResponse(f"/protocols/{protocol_id}", status_code=303)
@@ -312,18 +314,22 @@ def summary_page(request: Request, user: User, protocol_id: int) -> Response:
             step=4,
             protocol=protocol,
             accessories=accessories_of(protocol),
-            confirmation=ctx.texts.confirmation_for(protocol.type),
+            confirmation=ctx.texts.confirmation_for(protocol.type, protocol.policy_version),
         )
 
 
 @router.post("/protocols/{protocol_id}/handover", include_in_schema=False)
 def handover(request: Request, user: User, protocol_id: int) -> Response:
-    """ "An Mitarbeiter übergeben": from here on only the signing pages are reachable."""
+    """ "An Mitarbeiter übergeben": from here on only the signing pages are reachable.
+
+    The lock is stored with the protocol, not in the cookie: logging in again or an expired
+    session does not lift it. Only the IT PIN does.
+    """
     ctx = get_ctx(request)
     with session_scope(ctx.sessions) as session:
         protocol = _own_draft(session, protocol_id, user)
+        lock_for_signature(protocol, ctx.clock)
         write_audit(session, ctx.clock, user.upn, "handover", protocol.id)
-    lock_for_signature(request, protocol_id)
     return RedirectResponse("/sign", status_code=303)
 
 
@@ -341,11 +347,6 @@ def discard(request: Request, user: User, protocol_id: int) -> Response:
 # -- screen 6: signature mode ------------------------------------------------------------------
 
 
-def _locked_protocol(request: Request, session: Session) -> Protocol | None:
-    protocol_id = locked_protocol_id(request)
-    return session.get(Protocol, protocol_id) if protocol_id is not None else None
-
-
 def _render_sign(
     request: Request,
     protocol: Protocol,
@@ -361,11 +362,11 @@ def _render_sign(
         protocol=protocol,
         signed=protocol.status != Status.DRAFT,
         accessories=accessories_of(protocol),
-        confirmation=ctx.texts.confirmation_for(protocol.type),
+        confirmation=ctx.texts.confirmation_for(protocol.type, protocol.policy_version),
         min_points=ctx.config.signature.min_points,
         error=error,
         pin_error=pin_error,
-        dev_pin_hint=ctx.settings.is_dev and ctx.settings.it_pin_hash is None,
+        dev_pin_hint=DEV_PIN if ctx.settings.is_dev and ctx.settings.it_pin_hash is None else "",
     )
 
 
@@ -373,9 +374,8 @@ def _render_sign(
 def sign_page(request: Request, user: LockedUser) -> Response:
     ctx = get_ctx(request)
     with session_scope(ctx.sessions) as session:
-        protocol = _locked_protocol(request, session)
+        protocol = locked_protocol(session, user.upn)
         if protocol is None:
-            unlock(request)
             return RedirectResponse("/", status_code=303)
         return _render_sign(request, protocol)
 
@@ -389,12 +389,14 @@ async def sign_submit(
     confirm: Annotated[str, Form()] = "",
 ) -> Response:
     ctx = get_ctx(request)
-    protocol_id = locked_protocol_id(request)
-    if protocol_id is None:
-        return RedirectResponse("/", status_code=303)
-
     with session_scope(ctx.sessions) as session:
-        protocol = _own_draft(session, protocol_id, user)
+        # Only the one protocol that was handed over can be signed; the id never comes from
+        # the request.
+        protocol = locked_protocol(session, user.upn)
+        if protocol is None:
+            return RedirectResponse("/", status_code=303)
+        if protocol.status != Status.DRAFT:
+            raise HTTPException(404, "Dieses Protokoll ist bereits unterschrieben.")
         error = ""
         png = b""
         if confirm != "yes":
@@ -409,23 +411,21 @@ async def sign_submit(
         # Committed on its own: from here on the signature is durable.
         sign_protocol(session, protocol, png, ctx.clock, ctx.config.timezone)
         write_audit(session, ctx.clock, user.upn, "signed", protocol.id, number=protocol.number)
-        number = protocol.number
+        protocol_id, number = protocol.id, protocol.number
     log_event(log, "protocol.signed", protocol_id=protocol_id, number=number)
 
     def make_pdf() -> None:
-        with session_scope(ctx.sessions) as session:
-            signed = session.get(Protocol, protocol_id)
-            if signed is None or signed.status != Status.SIGNED:
-                return
-            create_pdf(
-                session,
-                signed,
-                pdf_dir=ctx.settings.pdf_dir,
-                config=ctx.config,
-                texts=ctx.texts,
-                config_dir=ctx.settings.config_dir,
-            )
-            write_audit(session, ctx.clock, "system", "pdf_created", protocol_id)
+        render_and_store_pdf(
+            ctx.sessions,
+            protocol_id,
+            pdf_dir=ctx.settings.pdf_dir,
+            config=ctx.config,
+            texts=ctx.texts,
+            config_dir=ctx.settings.config_dir,
+            on_stored=lambda session, _protocol: write_audit(
+                session, ctx.clock, "system", "pdf_created", protocol_id
+            ),
+        )
 
     try:
         await asyncio.to_thread(make_pdf)  # stored locally right away (SPEC §7)
@@ -447,9 +447,8 @@ def sign_unlock(request: Request, user: LockedUser, pin: Annotated[str, Form()] 
     """Only the IT can leave signature mode (IT PIN)."""
     ctx = get_ctx(request)
     with session_scope(ctx.sessions) as session:
-        protocol = _locked_protocol(request, session)
+        protocol = locked_protocol(session, user.upn)
         if protocol is None:
-            unlock(request)
             return RedirectResponse("/", status_code=303)
         result = ctx.pin_guard.check(user.upn, pin[:64], ctx.pin_hash)
         if not result.ok:
@@ -461,10 +460,10 @@ def sign_unlock(request: Request, user: LockedUser, pin: Annotated[str, Form()] 
             else:
                 message = "Die PIN stimmt nicht."
             return _render_sign(request, protocol, pin_error=message, status_code=403)
+        unlock(protocol)
         write_audit(session, ctx.clock, user.upn, "unlocked", protocol.id)
         signed = protocol.status != Status.DRAFT
         protocol_id = protocol.id
-    unlock(request)
     target = f"/protocols/{protocol_id}/done" if signed else f"/protocols/{protocol_id}"
     return RedirectResponse(target, status_code=303)
 

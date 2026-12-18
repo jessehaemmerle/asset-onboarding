@@ -3,7 +3,7 @@
 <body style="margin:0;padding:16px;font-family:Segoe UI,Arial,sans-serif;font-size:14px;line-height:1.45;color:#16201d;">
 <div style="padding:10px 14px;border:2px solid #a3261e;border-left-width:6px;">
   <p style="margin:0 0 6px;color:#a3261e;"><strong>{{ step }} für {{ protocol.number }} ist seit {{ hours }} Stunden nicht möglich.</strong></p>
-  <p style="margin:0;">Es wird nicht mehr automatisch versucht. Das unterschriebene PDF liegt lokal auf dem Server und ist nicht verloren.</p>
+  <p style="margin:0;">Es wird nicht mehr automatisch versucht. {% if protocol.pdf_path %}Das unterschriebene PDF liegt lokal auf dem Server und ist nicht verloren.{% else %}Die Unterschrift ist in der Datenbank gesichert und nicht verloren.{% endif %}</p>
 </div>
 <table style="border-collapse:collapse;margin:14px 0;">
   <tr><td style="padding:2px 16px 2px 0;color:#4a5552;">Vorgang</td><td>{{ TYPE_LABELS[protocol.type] }}</td></tr>

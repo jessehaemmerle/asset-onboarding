@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from zoneinfo import ZoneInfo
 
@@ -134,6 +134,8 @@ class HistoryEntry:
     asset: AssetRef
     direction: Direction
     return_status: ReturnStatus | None
+    at: datetime | None = None  # when the protocol was signed
+    number: str | None = None
 
 
 @dataclass(frozen=True)
@@ -142,12 +144,17 @@ class Candidate:
     preselected: bool
     documented: bool  # issued in an earlier protocol and not returned since
     assigned: bool  # currently assigned in AssetIT
+    # Returned in an earlier protocol, but AssetIT still shows it as assigned: the check-in is
+    # done by hand after the protocol (SPEC §3, rule 4) and has not happened yet.
+    returned_pending: bool = False
+    returned_number: str | None = None
 
 
 @dataclass(frozen=True)
 class Proposal:
     issue: list[Candidate] = field(default_factory=list)
     take_back: list[Candidate] = field(default_factory=list)
+    pending_checkin: list[Candidate] = field(default_factory=list)
 
 
 def outstanding(history: Sequence[HistoryEntry]) -> dict[int, AssetRef]:
@@ -161,17 +168,56 @@ def outstanding(history: Sequence[HistoryEntry]) -> dict[int, AssetRef]:
     return held
 
 
+def _latest_returns(history: Sequence[HistoryEntry]) -> dict[int, HistoryEntry]:
+    """Assets whose most recent protocol entry is a return."""
+    returns: dict[int, HistoryEntry] = {}
+    for entry in history:
+        if entry.direction == Direction.OUT:
+            returns.pop(entry.asset.asset_id, None)
+        elif entry.return_status == ReturnStatus.RETURNED:
+            returns[entry.asset.asset_id] = entry
+    return returns
+
+
 def build_proposal(
-    ptype: ProtocolType, assigned: Sequence[AssetRef], history: Sequence[HistoryEntry]
+    ptype: ProtocolType,
+    assigned: Sequence[AssetRef],
+    history: Sequence[HistoryEntry],
+    last_checkout: Mapping[int, datetime] | None = None,
 ) -> Proposal:
+    """Which assets a protocol of this type offers, and which are ticked (SPEC §4.4).
+
+    ``last_checkout`` is AssetIT's ``lastCheckout`` per asset. An asset that was returned on
+    paper and is still assigned counts as new again only if it was checked out after that return.
+    """
     held = outstanding(history)
+    returns = _latest_returns(history)
+    checkouts = last_checkout or {}
     assigned_ids = {a.asset_id for a in assigned}
 
+    def awaiting_checkin(asset: AssetRef) -> HistoryEntry | None:
+        entry = returns.get(asset.asset_id)
+        if entry is None or asset.asset_id not in assigned_ids:
+            return None
+        checkout = checkouts.get(asset.asset_id)
+        if checkout is not None and entry.at is not None and checkout > entry.at:
+            return None  # checked out again after the return: a genuinely new issue
+        return entry
+
     def candidate(asset: AssetRef, preselected: bool) -> Candidate:
-        return Candidate(asset, preselected, asset.asset_id in held, asset.asset_id in assigned_ids)
+        pending = awaiting_checkin(asset)
+        return Candidate(
+            asset,
+            preselected and pending is None,
+            asset.asset_id in held,
+            asset.asset_id in assigned_ids,
+            pending is not None,
+            pending.number if pending else None,
+        )
 
     # Documented assets first, then the rest; each group in a stable order.
     union = [held[i] for i in sorted(held)] + [a for a in assigned if a.asset_id not in held]
+    owed = [a for a in union if awaiting_checkin(a) is None]
 
     if ptype == ProtocolType.ONBOARDING:
         return Proposal(issue=[candidate(a, True) for a in assigned])
@@ -180,9 +226,12 @@ def build_proposal(
     if ptype == ProtocolType.SWAP:
         return Proposal(
             issue=[candidate(a, True) for a in assigned if a.asset_id not in held],
-            take_back=[candidate(a, False) for a in union],
+            take_back=[candidate(a, False) for a in owed],
         )
-    return Proposal(take_back=[candidate(a, False) for a in union])
+    return Proposal(
+        take_back=[candidate(a, False) for a in owed],
+        pending_checkin=[candidate(a, False) for a in union if awaiting_checkin(a) is not None],
+    )
 
 
 # -- database access ------------------------------------------------------------------------------
@@ -203,27 +252,70 @@ def load_assigned(session: Session, account_id: str) -> list[AssetRef]:
     return [asset_ref(row) for row in rows]
 
 
+def load_last_checkouts(session: Session, account_id: str) -> dict[int, datetime]:
+    """AssetIT's ``lastCheckout`` for the assets assigned to this person (where present)."""
+    rows = session.execute(
+        select(AssetCache.asset_id, AssetCache.raw_json).where(AssetCache.assigned_to == account_id)
+    )
+    checkouts: dict[int, datetime] = {}
+    for asset_id, raw in rows:
+        try:
+            value = json.loads(raw or "{}").get("lastCheckout")
+            parsed = datetime.fromisoformat(value) if isinstance(value, str) else None
+        except (ValueError, AttributeError):
+            continue
+        if parsed is not None:
+            checkouts[asset_id] = parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    return checkouts
+
+
 def load_history(session: Session, account_id: str) -> list[HistoryEntry]:
     rows = session.execute(
-        select(ProtocolItem)
+        select(ProtocolItem, Protocol.signed_at, Protocol.number)
         .join(Protocol)
         .where(Protocol.employee_account_id == account_id, Protocol.status != Status.DRAFT)
         .order_by(Protocol.signed_at, Protocol.id, ProtocolItem.id)
-    ).scalars()
+    )
     return [
         HistoryEntry(
             AssetRef(i.asset_id, i.asset_tag, i.name, i.model, i.serial, i.category),
             Direction(i.direction),
             ReturnStatus(i.return_status) if i.return_status else None,
+            signed_at,
+            number,
         )
-        for i in rows
+        for i, signed_at, number in rows
     ]
 
 
 def proposal_for(session: Session, ptype: ProtocolType, account_id: str) -> Proposal:
     return build_proposal(
-        ptype, load_assigned(session, account_id), load_history(session, account_id)
+        ptype,
+        load_assigned(session, account_id),
+        load_history(session, account_id),
+        load_last_checkouts(session, account_id),
     )
+
+
+# -- signature mode -------------------------------------------------------------------------------
+
+
+def locked_protocol(session: Session, it_user_upn: str) -> Protocol | None:
+    """The protocol this IT user handed over for signing and has not unlocked yet."""
+    return session.scalar(
+        select(Protocol)
+        .where(Protocol.it_user_upn == it_user_upn, Protocol.locked_at.is_not(None))
+        .order_by(Protocol.locked_at.desc())
+        .limit(1)
+    )
+
+
+def lock_for_signature(protocol: Protocol, clock: Clock) -> None:
+    protocol.locked_at = clock.now()
+
+
+def unlock(protocol: Protocol) -> None:
+    protocol.locked_at = None
 
 
 # -- drafts ---------------------------------------------------------------------------------------
@@ -334,6 +426,7 @@ def create_draft(
             Protocol.status == Status.DRAFT,
             Protocol.employee_account_id == employee.account_id,
             Protocol.it_user_upn == it_user_upn,
+            Protocol.locked_at.is_(None),  # never pull a draft away from under a signature
         )
     ).all()
     for old in stale:
@@ -379,7 +472,11 @@ def create_draft(
 def delete_stale_drafts(session: Session, clock: Clock, max_age_hours: int) -> int:
     cutoff = clock.now() - timedelta(hours=max_age_hours)
     result = session.execute(
-        delete(Protocol).where(Protocol.status == Status.DRAFT, Protocol.created_at < cutoff)
+        delete(Protocol).where(
+            Protocol.status == Status.DRAFT,
+            Protocol.created_at < cutoff,
+            Protocol.locked_at.is_(None),
+        )
     )
     return int(getattr(result, "rowcount", 0) or 0)
 

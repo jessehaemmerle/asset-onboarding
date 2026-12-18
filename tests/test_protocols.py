@@ -94,12 +94,6 @@ def test_add_preselects_only_assets_without_earlier_protocol() -> None:
     assert proposal.take_back == []
 
 
-def test_add_preselects_an_asset_that_was_returned_and_assigned_again() -> None:
-    proposal = build_proposal(ProtocolType.ADD, [ref(1)], [issued(1), returned(1)])
-
-    assert preselected(proposal.issue) == [1]
-
-
 def test_swap_splits_new_assets_from_return_candidates() -> None:
     assigned = [ref(1), ref(2), ref(3)]  # 3 is new, 1 and 2 were documented earlier
     history = [issued(1), issued(2), issued(9)]  # 9 is no longer assigned but never returned
@@ -502,3 +496,76 @@ def test_forbidden_transitions(current: Status, target: Status) -> None:
         transition(subject, target)
 
     assert subject.status == current
+
+
+# -- returned on paper, not yet checked in (SPEC §3.4: protocol first, check-in afterwards) ------
+
+
+def at(entry: HistoryEntry, when: datetime, number: str = "UEB-2026-0007") -> HistoryEntry:
+    return HistoryEntry(entry.asset, entry.direction, entry.return_status, when, number)
+
+
+RETURNED_AT = datetime(2026, 12, 10, 9, 30, tzinfo=UTC)
+
+
+def test_returned_but_still_assigned_asset_awaits_checkin() -> None:
+    history = [issued(1), at(returned(1), RETURNED_AT)]
+
+    add = build_proposal(ProtocolType.ADD, [ref(1), ref(2)], history)
+    swap = build_proposal(ProtocolType.SWAP, [ref(1), ref(2)], history)
+    off = build_proposal(ProtocolType.OFFBOARDING, [ref(1), ref(2)], history)
+
+    assert preselected(add.issue) == [2]
+    pending = next(c for c in add.issue if c.asset.asset_id == 1)
+    assert pending.returned_pending
+    assert pending.returned_number == "UEB-2026-0007"
+    assert preselected(swap.issue) == [2]
+    assert ids(swap.take_back) == [2]  # asset 1 came back already
+    assert ids(off.take_back) == [2]
+    assert ids(off.pending_checkin) == [1]
+
+
+def test_checkout_after_the_return_makes_the_asset_new_again() -> None:
+    history = [issued(1), at(returned(1), RETURNED_AT)]
+    last_checkout = {1: datetime(2026, 12, 15, tzinfo=UTC)}
+
+    add = build_proposal(ProtocolType.ADD, [ref(1)], history, last_checkout)
+    off = build_proposal(ProtocolType.OFFBOARDING, [ref(1)], history, last_checkout)
+
+    assert preselected(add.issue) == [1]
+    assert not add.issue[0].returned_pending
+    assert ids(off.take_back) == [1]
+    assert off.pending_checkin == []
+
+
+def test_checkout_before_the_return_does_not_count() -> None:
+    history = [issued(1), at(returned(1), RETURNED_AT)]
+    last_checkout = {1: datetime(2026, 12, 10, tzinfo=UTC)}  # AssetIT stores the day only
+
+    add = build_proposal(ProtocolType.ADD, [ref(1)], history, last_checkout)
+
+    assert preselected(add.issue) == []
+    assert add.issue[0].returned_pending  # still selectable by hand for a same-day re-issue
+
+
+def test_pending_asset_can_still_be_issued_deliberately(
+    session_factory: SessionFactory, clock: FakeClock
+) -> None:
+    with session_scope(session_factory) as session:
+        seed(session, clock, 1)
+        first = sign_new(session, clock)
+        assert first.number
+        back = draft(
+            session,
+            clock,
+            ProtocolType.OFFBOARDING,
+            DraftInput([ItemInput(1, Direction.IN, ReturnStatus.RETURNED, Condition.OK)], [], ""),
+        )
+        sign_protocol(session, back, b"png", clock)
+        clock.advance(hours=1)
+
+        again = draft(
+            session, clock, ProtocolType.ADD, DraftInput([ItemInput(1, Direction.OUT)], [], "")
+        )
+
+        assert again.items[0].asset_id == 1

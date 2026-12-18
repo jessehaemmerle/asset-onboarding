@@ -77,7 +77,7 @@
       <button class="button" type="submit">Entsperren</button>
     </div>
     {% if pin_error %}<p class="alert" role="alert">{{ pin_error }}</p>{% endif %}
-    {% if dev_pin_hint %}<p class="hint">Entwicklungsmodus: Die PIN lautet 0000.</p>{% endif %}
+    {% if dev_pin_hint %}<p class="hint">Entwicklungsmodus: Die PIN lautet {{ dev_pin_hint }}.</p>{% endif %}
     {% if not signed %}<p class="hint">Ohne Unterschrift entsperrt, bleibt das Protokoll ein Entwurf.</p>{% endif %}
   </form>
 </details>

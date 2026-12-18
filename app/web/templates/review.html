@@ -73,7 +73,13 @@
       {% for candidate in proposal.take_back %}{{ assets.offboarding_row(candidate, state) }}{% endfor %}
     </ul>
     {% else %}
-    <p class="empty">Für diese Person sind keine Geräte bekannt.</p>
+    <p class="empty">Für diese Person sind keine Geräte offen.</p>
+    {% endif %}
+    {% if proposal.pending_checkin %}
+    <div class="notice">
+      <strong>Rückgabe bereits protokolliert, in AssetIT noch einzuchecken:</strong>
+      {% for candidate in proposal.pending_checkin %}{{ candidate.asset.asset_tag or candidate.asset.name }}{% if candidate.returned_number %} ({{ candidate.returned_number }}){% endif %}{{ ", " if not loop.last else "" }}{% endfor %}
+    </div>
     {% endif %}
   </section>
   {% endif %}

@@ -1,8 +1,8 @@
 """initial schema
 
-Revision ID: b1b59cc7d42b
+Revision ID: 1f250257ebab
 Revises:
-Create Date: 2026-12-18 09:26:58.891006
+Create Date: 2026-12-18 10:22:01.860837
 """
 
 from collections.abc import Sequence
@@ -10,7 +10,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "b1b59cc7d42b"
+revision: str = "1f250257ebab"
 down_revision: str | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -94,6 +94,7 @@ def upgrade() -> None:
         sa.Column("uploaded_at", sa.DateTime(), nullable=True),
         sa.Column("failed_since", sa.DateTime(), nullable=True),
         sa.Column("alert_sent_at", sa.DateTime(), nullable=True),
+        sa.Column("locked_at", sa.DateTime(), nullable=True),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("number"),
     )

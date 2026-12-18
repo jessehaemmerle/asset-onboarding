@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -49,9 +50,19 @@ def create_session_factory(engine: Engine) -> SessionFactory:
     return sessionmaker(engine, expire_on_commit=False)
 
 
+_open_scope: ContextVar[bool] = ContextVar("session_scope_open", default=False)
+
+
 @contextmanager
 def session_scope(factory: SessionFactory) -> Iterator[Session]:
-    """Commit on success, roll back on error."""
+    """Commit on success, roll back on error.
+
+    Scopes must not be nested: every transaction takes the write lock, so a second scope opened
+    inside the first would wait for it until the busy timeout. That mistake fails immediately.
+    """
+    if _open_scope.get():
+        raise RuntimeError("nested session_scope: pass the open session along instead")
+    token = _open_scope.set(True)
     session = factory()
     try:
         yield session
@@ -61,3 +72,4 @@ def session_scope(factory: SessionFactory) -> Iterator[Session]:
         raise
     finally:
         session.close()
+        _open_scope.reset(token)

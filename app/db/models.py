@@ -62,6 +62,9 @@ class Protocol(Base):
     uploaded_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     failed_since: Mapped[datetime | None] = mapped_column(UtcDateTime)  # start of the 24 h window
     alert_sent_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    # Signature mode: set at "An Mitarbeiter übergeben", cleared with the IT PIN. Server-side on
+    # purpose, so that a new login or an expired cookie cannot lift the lock.
+    locked_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
 
     items: Mapped[list[ProtocolItem]] = relationship(
         back_populates="protocol", cascade="all, delete-orphan", order_by="ProtocolItem.id"

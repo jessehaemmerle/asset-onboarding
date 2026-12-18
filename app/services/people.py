@@ -22,6 +22,7 @@ log = logging.getLogger(__name__)
 _HUMAN_SOURCES = {"manual", "csv"}
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 CSV_COLUMNS = ("account_id", "display_name", "email", "upn", "department")
+CSV_LIMITS = {"account_id": 128, "display_name": 200, "email": 320, "upn": 320, "department": 200}
 MAX_CSV_ROWS = 5000
 
 
@@ -64,7 +65,11 @@ def parse_persons_csv(text: str) -> tuple[list[PersonInfo], list[str]]:
 
     people: list[PersonInfo] = []
     errors: list[str] = []
-    for line, raw in enumerate(reader, start=2):
+    try:
+        rows = list(enumerate(reader, start=2))
+    except csv.Error:
+        return [], ["Die Datei ist kein gültiges CSV (ein Feld ist zu lang oder falsch maskiert)."]
+    for line, raw in rows:
         if line > MAX_CSV_ROWS + 1:
             errors.append(f"Zeile {line}: zu viele Zeilen (maximal {MAX_CSV_ROWS})")
             break
@@ -75,6 +80,8 @@ def parse_persons_csv(text: str) -> tuple[list[PersonInfo], list[str]]:
             errors.append(f"Zeile {line}: display_name fehlt")
         elif row.get("email") and not _EMAIL.match(row["email"]):
             errors.append(f"Zeile {line}: E-Mail-Adresse ist ungültig")
+        elif too_long := [c for c, limit in CSV_LIMITS.items() if len(row.get(c, "")) > limit]:
+            errors.append(f"Zeile {line}: {too_long[0]} ist zu lang")
         else:
             people.append(
                 PersonInfo(

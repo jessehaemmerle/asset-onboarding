@@ -11,12 +11,13 @@ import getpass
 import hashlib
 import hmac
 import secrets
+import threading
 from dataclasses import dataclass
 
 from app.clock import Clock
 
 _N, _R, _P, _LENGTH = 2**14, 8, 1, 32
-MIN_PIN_LENGTH = 4
+MIN_PIN_LENGTH = 6
 
 
 def _derive(pin: str, salt: bytes) -> bytes:
@@ -27,12 +28,13 @@ def hash_pin(pin: str) -> str:
     if len(pin) < MIN_PIN_LENGTH:
         raise ValueError(f"Die PIN braucht mindestens {MIN_PIN_LENGTH} Zeichen.")
     salt = secrets.token_bytes(16)
-    return f"scrypt${salt.hex()}${_derive(pin, salt).hex()}"
+    # ":" as separator: "$" would be interpolated by Docker Compose in .env files.
+    return f"scrypt:{salt.hex()}:{_derive(pin, salt).hex()}"
 
 
 def verify_pin(pin: str, stored: str) -> bool:
     try:
-        scheme, salt_hex, hash_hex = stored.split("$")
+        scheme, salt_hex, hash_hex = stored.split(":")
         salt, expected = bytes.fromhex(salt_hex), bytes.fromhex(hash_hex)
     except ValueError:
         return False
@@ -56,23 +58,26 @@ class PinGuard:
         self._lockout = lockout_seconds
         self._failures: dict[str, int] = {}
         self._locked_until: dict[str, float] = {}
+        self._guard = threading.Lock()
 
     def check(self, key: str, pin: str, stored: str) -> PinResult:
-        now = self._clock.monotonic()
-        locked_until = self._locked_until.get(key, 0.0)
-        if now < locked_until:
-            return PinResult(False, int(locked_until - now) + 1)
-        if verify_pin(pin, stored):
-            self._failures.pop(key, None)
-            self._locked_until.pop(key, None)
-            return PinResult(True)
-        failures = self._failures.get(key, 0) + 1
-        if failures >= self._max_attempts:
-            self._failures.pop(key, None)
-            self._locked_until[key] = now + self._lockout
-            return PinResult(False, self._lockout)
-        self._failures[key] = failures
-        return PinResult(False)
+        # One attempt at a time: parallel requests must not get more guesses than the limit.
+        with self._guard:
+            now = self._clock.monotonic()
+            locked_until = self._locked_until.get(key, 0.0)
+            if now < locked_until:
+                return PinResult(False, int(locked_until - now) + 1)
+            failures = self._failures.get(key, 0) + 1  # counted before the PIN is looked at
+            self._failures[key] = failures
+            if verify_pin(pin, stored):
+                self._failures.pop(key, None)
+                self._locked_until.pop(key, None)
+                return PinResult(True)
+            if failures >= self._max_attempts:
+                self._failures.pop(key, None)
+                self._locked_until[key] = now + self._lockout
+                return PinResult(False, self._lockout)
+            return PinResult(False)
 
 
 def main() -> int:

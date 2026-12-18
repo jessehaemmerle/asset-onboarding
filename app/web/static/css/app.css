@@ -161,6 +161,7 @@ div.asset-pick { grid-template-columns: 6.5rem 1fr auto; }
 .asset.is-documented { color: var(--muted); background: var(--steel); }
 .asset.is-documented .asset-tag, .asset.is-documented .asset-name { color: var(--muted); }
 .asset-info { font-size: 0.85rem; padding-left: 2.35rem; }
+.asset-info.is-pending { color: var(--amber); font-weight: 500; padding-bottom: 0.3rem; }
 .asset-detail { display: grid; gap: 0.5rem; margin-top: 0.5rem; }
 .asset-note { min-height: 2.5rem; font-size: 0.9rem; margin-top: 0.4rem; }
 .asset-detail .asset-note { margin-top: 0; }

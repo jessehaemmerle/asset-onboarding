@@ -9,6 +9,7 @@ import os
 import re
 import tempfile
 import unicodedata
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote, urlparse
@@ -20,6 +21,7 @@ from weasyprint import HTML
 from weasyprint.urls import FatalURLFetchingError, URLFetcher
 
 from app.db.models import Protocol
+from app.db.session import SessionFactory, session_scope
 from app.services.people import split_name
 from app.services.protocols import (
     FILE_LABELS,
@@ -34,6 +36,7 @@ from app.services.protocols import (
 from app.settings import AppConfig, Texts
 from app.templating import STATIC_DIR, build_environment
 
+_MAX_NAME_PART = 60  # keeps the file name far below the 255 character limit
 _UMLAUTS = str.maketrans(
     {"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue", "ß": "ss", "ẞ": "SS"}
 )
@@ -56,8 +59,8 @@ def pdf_filename(protocol: Protocol, timezone: str = "Europe/Vienna") -> str:
     parts = [
         protocol.signed_at.astimezone(ZoneInfo(timezone)).strftime("%Y-%m-%d"),
         FILE_LABELS[ProtocolType(protocol.type)],
-        transliterate(last) or "Person",
-        transliterate(first),
+        transliterate(last)[:_MAX_NAME_PART] or "Person",
+        transliterate(first)[:_MAX_NAME_PART],
         transliterate(protocol.number),
     ]
     return "_".join(part for part in parts if part) + ".pdf"
@@ -123,9 +126,7 @@ def render_pdf(
             taken_back=[i for i in items if i.direction == Direction.IN],
             missing=[i for i in items if i.return_status == ReturnStatus.MISSING],
             accessories=accessories_of(protocol),
-            confirmation=texts.confirmation_for(ptype.value).replace(
-                "{v}", protocol.policy_version
-            ),
+            confirmation=texts.confirmation_for(ptype.value, protocol.policy_version),
             organization=config.organization,
             location=config.signing_location,
             signature_uri=_data_uri(signature, "image/png"),
@@ -141,27 +142,14 @@ def render_pdf(
     return pdf
 
 
-def create_pdf(
-    session: Session,
-    protocol: Protocol,
-    *,
-    pdf_dir: Path,
-    config: AppConfig,
-    texts: Texts,
-    config_dir: Path | None = None,
+def store_pdf(
+    session: Session, protocol: Protocol, pdf: bytes, pdf_dir: Path, timezone: str
 ) -> Path:
     """SIGNED -> PDF_CREATED: write the file, store its SHA-256, drop the signature from the DB."""
     if protocol.status != Status.SIGNED:
         raise InvalidTransition(f"{protocol.status} -> {Status.PDF_CREATED} is not allowed")
-    pdf = render_pdf(
-        protocol,
-        config=config,
-        texts=texts,
-        signature=protocol.signature_png,
-        config_dir=config_dir,
-    )
     pdf_dir.mkdir(parents=True, exist_ok=True)
-    target = pdf_dir / pdf_filename(protocol, config.timezone)
+    target = pdf_dir / pdf_filename(protocol, timezone)
     descriptor, temp_name = tempfile.mkstemp(dir=pdf_dir, suffix=".tmp")
     try:
         with os.fdopen(descriptor, "wb") as handle:  # mkstemp creates the file with mode 0600
@@ -179,6 +167,62 @@ def create_pdf(
     protocol.signature_png = None  # data minimisation: the signature lives on in the PDF only
     session.flush()
     return target
+
+
+def create_pdf(
+    session: Session,
+    protocol: Protocol,
+    *,
+    pdf_dir: Path,
+    config: AppConfig,
+    texts: Texts,
+    config_dir: Path | None = None,
+) -> Path:
+    """Render and store inside the caller's transaction (simple, but holds the database)."""
+    if protocol.status != Status.SIGNED:
+        raise InvalidTransition(f"{protocol.status} -> {Status.PDF_CREATED} is not allowed")
+    pdf = render_pdf(
+        protocol,
+        config=config,
+        texts=texts,
+        signature=protocol.signature_png,
+        config_dir=config_dir,
+    )
+    return store_pdf(session, protocol, pdf, pdf_dir, config.timezone)
+
+
+def render_and_store_pdf(
+    session_factory: SessionFactory,
+    protocol_id: int,
+    *,
+    pdf_dir: Path,
+    config: AppConfig,
+    texts: Texts,
+    config_dir: Path | None = None,
+    on_stored: Callable[[Session, Protocol], None] | None = None,
+) -> Path | None:
+    """Like ``create_pdf``, but rendering (the slow part) happens outside any transaction.
+
+    Returns ``None`` if the protocol is not waiting for its PDF (any more).
+    """
+    with session_scope(session_factory) as session:
+        protocol = session.get(Protocol, protocol_id)
+        if protocol is None or protocol.status != Status.SIGNED:
+            return None
+        _ = list(protocol.items)  # load before detaching
+        signature = protocol.signature_png
+        session.expunge(protocol)
+    pdf = render_pdf(
+        protocol, config=config, texts=texts, signature=signature, config_dir=config_dir
+    )
+    with session_scope(session_factory) as session:
+        current = session.get(Protocol, protocol_id)
+        if current is None or current.status != Status.SIGNED:
+            return None
+        path = store_pdf(session, current, pdf, pdf_dir, config.timezone)
+        if on_stored is not None:
+            on_stored(session, current)
+        return path
 
 
 def local_pdf_path(pdf_dir: Path, protocol: Protocol) -> Path | None:

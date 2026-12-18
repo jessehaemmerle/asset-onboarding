@@ -27,7 +27,7 @@ from app.integrations.mail import MailError, MailMessage, MailTransport
 from app.logging_setup import log_event
 from app.services.audit import SYSTEM, write_audit
 from app.services.notifications import build_alert_mail, build_protocol_mail
-from app.services.pdf import create_pdf, local_pdf_path, transliterate
+from app.services.pdf import local_pdf_path, render_and_store_pdf, transliterate
 from app.services.people import split_name
 from app.services.protocols import Status, transition
 from app.settings import AppConfig, Texts
@@ -36,6 +36,12 @@ log = logging.getLogger(__name__)
 
 _IN_PROGRESS = (Status.SIGNED, Status.PDF_CREATED, Status.UPLOADED, Status.MAILED)
 _FAILED = (Status.FAILED_UPLOAD, Status.FAILED_MAIL)
+_FAILURE_STATUS = {
+    Status.PDF_CREATED: Status.FAILED_UPLOAD,
+    Status.FAILED_UPLOAD: Status.FAILED_UPLOAD,
+    Status.UPLOADED: Status.FAILED_MAIL,
+    Status.FAILED_MAIL: Status.FAILED_MAIL,
+}
 _SAFE_ERRORS = (GraphError, MailError, AssetITError)  # messages built by us, without payloads
 
 
@@ -122,7 +128,10 @@ class Outbox:
                 select(Protocol.id)
                 .where(
                     or_(
-                        Protocol.status.in_(_IN_PROGRESS) & Protocol.failed_since.is_(None),
+                        # Fresh or interrupted work. A failed status without a schedule should
+                        # not exist; if it ever does, it must not be stuck.
+                        Protocol.status.in_((*_IN_PROGRESS, *_FAILED))
+                        & Protocol.failed_since.is_(None),
                         Protocol.status.in_((*_FAILED, Status.SIGNED))
                         & Protocol.next_retry_at.is_not(None)
                         & (Protocol.next_retry_at <= now),
@@ -139,7 +148,16 @@ class Outbox:
                 )
             ).all()
         for protocol_id in due:
-            await self.process(protocol_id)
+            try:
+                await self.process(protocol_id)
+            except Exception as exc:  # one broken protocol must not stop the others
+                log_event(
+                    log,
+                    "outbox.unexpected",
+                    logging.ERROR,
+                    protocol_id=protocol_id,
+                    error=_summary(exc),
+                )
         for protocol_id in unalerted:
             async with self._lock:
                 await self._alert(protocol_id)
@@ -153,9 +171,12 @@ class Outbox:
                 if protocol is None or protocol.status in (Status.DRAFT, Status.DONE):
                     return Status(protocol.status) if protocol else Status.DRAFT
                 protocol.retry_count = 0
-                protocol.failed_since = None
-                protocol.next_retry_at = None
                 protocol.alert_sent_at = None
+                if protocol.failed_since is not None or protocol.status in _FAILED:
+                    # A new 24 h window that is due right now: if this attempt dies half-way,
+                    # the retry job still picks the protocol up and the admin page still lists it.
+                    protocol.failed_since = self._clock.now()
+                    protocol.next_retry_at = self._clock.now()
                 write_audit(session, self._clock, actor, "retry_requested", protocol_id)
             return await self._advance(protocol_id)
 
@@ -171,18 +192,24 @@ class Outbox:
     async def _advance(self, protocol_id: int) -> Status:
         while True:
             status = self._status(protocol_id)
-            if status == Status.SIGNED:
-                ok = await self._create_pdf(protocol_id)
-            elif status in (Status.PDF_CREATED, Status.FAILED_UPLOAD):
-                ok = await self._upload(protocol_id)
-            elif status in (Status.UPLOADED, Status.FAILED_MAIL):
-                ok = await self._mail(protocol_id)
-            elif status == Status.MAILED:
-                with session_scope(self._sessions) as session:
-                    transition(self._get(session, protocol_id), Status.DONE)
-                ok = True
-            else:
-                return status
+            try:
+                if status == Status.SIGNED:
+                    ok = await self._create_pdf(protocol_id)
+                elif status in (Status.PDF_CREATED, Status.FAILED_UPLOAD):
+                    ok = await self._upload(protocol_id)
+                elif status in (Status.UPLOADED, Status.FAILED_MAIL):
+                    ok = await self._mail(protocol_id)
+                elif status == Status.MAILED:
+                    with session_scope(self._sessions) as session:
+                        transition(self._get(session, protocol_id), Status.DONE)
+                    ok = True
+                else:
+                    return status
+            except Exception as exc:
+                # Anything the steps did not expect (unreadable file, full disk, ...): record it
+                # like any other failure so that it is retried, listed and eventually alerted.
+                await self._fail(protocol_id, _FAILURE_STATUS.get(status), exc)
+                ok = False
             if not ok:
                 return self._status(protocol_id)
 
@@ -199,18 +226,19 @@ class Outbox:
         return protocol
 
     def _create_pdf_blocking(self, protocol_id: int) -> None:
-        with session_scope(self._sessions) as session:
-            protocol = self._get(session, protocol_id)
-            create_pdf(
-                session,
-                protocol,
-                pdf_dir=self._pdf_dir,
-                config=self._config,
-                texts=self._texts,
-                config_dir=self._config_dir,
-            )
+        def stored(session: Session, protocol: Protocol) -> None:
             self._clear_failure(protocol)
             write_audit(session, self._clock, SYSTEM, "pdf_created", protocol_id)
+
+        render_and_store_pdf(
+            self._sessions,
+            protocol_id,
+            pdf_dir=self._pdf_dir,
+            config=self._config,
+            texts=self._texts,
+            config_dir=self._config_dir,
+            on_stored=stored,
+        )
 
     async def _create_pdf(self, protocol_id: int) -> bool:
         try:

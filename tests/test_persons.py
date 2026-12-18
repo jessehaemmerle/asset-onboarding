@@ -243,3 +243,17 @@ def test_search_treats_like_wildcards_literally(
 
         assert search_people(session, "%") == []
         assert search_people(session, "M_x") == []
+
+
+def test_csv_import_enforces_the_same_lengths_as_the_form() -> None:
+    people, errors = parse_persons_csv(f"account_id,display_name\n{A1},{'N' * 201}\n")
+
+    assert people == []
+    assert errors == ["Zeile 2: display_name ist zu lang"]
+
+
+def test_csv_import_survives_fields_beyond_the_parser_limit() -> None:
+    people, errors = parse_persons_csv(f"account_id,display_name\n{A1},{'N' * 200_000}\n")
+
+    assert people == []
+    assert "kein gültiges CSV" in errors[0]

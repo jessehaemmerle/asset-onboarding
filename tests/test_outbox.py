@@ -371,3 +371,58 @@ async def test_graph_outage_then_recovery_end_to_end(env: Env) -> None:
     assert env.get(protocol_id).status == Status.DONE
     assert env.get(protocol_id).sharepoint_url == WEB_URL
     assert len(env.mailer.protocol_mails) == 1
+
+
+async def test_manual_retry_stays_recoverable_if_the_process_dies_mid_attempt(env: Env) -> None:
+    protocol_id = env.with_pdf()
+    env.uploader.failures = [GraphError("upload", 503)]
+    await env.outbox.process(protocol_id)
+    seen: dict[str, Any] = {}
+
+    class Dying:
+        async def upload(self, folder: str, filename: str, content: bytes) -> str:
+            protocol = env.get(protocol_id)
+            seen.update(failed_since=protocol.failed_since, next_retry_at=protocol.next_retry_at)
+            raise asyncio.CancelledError  # the process is killed during the Graph call
+
+    with pytest.raises(asyncio.CancelledError):
+        await env.build(uploader=Dying()).retry_now(protocol_id)
+
+    assert seen["failed_since"] is not None
+    assert seen["next_retry_at"] is not None
+    assert await env.build().run_due() == 1  # the restarted app picks it up again
+    assert env.get(protocol_id).status == Status.DONE
+
+
+async def test_failed_protocol_without_schedule_is_still_picked_up(env: Env) -> None:
+    """Defence in depth: such a row should not exist, but it must never be stuck."""
+    protocol_id = env.with_pdf()
+    with session_scope(env.sessions) as session:
+        protocol = session.get(Protocol, protocol_id)
+        assert protocol is not None
+        protocol.status = Status.FAILED_UPLOAD
+
+    assert await env.outbox.run_due() == 1
+    assert env.get(protocol_id).status == Status.DONE
+
+
+async def test_one_broken_protocol_does_not_stop_the_others(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken, healthy = env.with_pdf(ProtocolType.ADD), env.with_pdf(ProtocolType.OFFBOARDING)
+    real_read = Outbox._read_pdf
+
+    def read(self: Outbox, protocol: Protocol) -> bytes:
+        if protocol.id == broken:
+            raise PermissionError("/data/pdf/secret-name.pdf")
+        return real_read(self, protocol)
+
+    monkeypatch.setattr(Outbox, "_read_pdf", read)
+
+    assert await env.outbox.run_due() == 2
+
+    assert env.get(healthy).status == Status.DONE
+    failed = env.get(broken)
+    assert failed.status == Status.FAILED_UPLOAD
+    assert failed.last_error == "PermissionError"
+    assert failed.next_retry_at is not None

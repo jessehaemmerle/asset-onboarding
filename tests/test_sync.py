@@ -175,17 +175,33 @@ async def test_failed_full_sync_keeps_existing_cache(
 
 
 @respx.mock
-async def test_empty_answer_does_not_wipe_a_filled_cache(
+async def test_empty_answer_keeps_the_cache_and_counts_as_a_failed_sync(
     clock: FakeClock, session_factory: SessionFactory, http: httpx.AsyncClient, lookups: Any
 ) -> None:
     respx.get(ASSETS).mock(side_effect=[page([asset(1), asset(2)]), page([])])
     service = make_service(clock, session_factory, http)
     await service.full_sync()
+    first_sync = service.status().last_full
+    clock.advance(minutes=10)
 
-    result = await service.full_sync()
+    with pytest.raises(AssetITError, match="no assets"):
+        await service.full_sync()
 
     assert set(cached(session_factory)) == {1, 2}
-    assert result.removed == 0
+    status = service.status()
+    assert status.last_full == first_sync  # "Stand: vor X Min." must not claim a fresh state
+    assert status.last_error is not None
+
+
+@respx.mock
+async def test_empty_answer_is_fine_for_an_empty_installation(
+    clock: FakeClock, session_factory: SessionFactory, http: httpx.AsyncClient, lookups: Any
+) -> None:
+    respx.get(ASSETS).mock(return_value=page([]))
+
+    result = await make_service(clock, session_factory, http).full_sync()
+
+    assert result.assets == 0
 
 
 @respx.mock
@@ -236,7 +252,9 @@ async def test_incremental_sync_stops_at_the_watermark(
     result = await service.incremental_sync()
 
     assert result.mode == "incremental"
-    assert result.assets == 1
+    # The changed asset plus the one sharing the watermark timestamp (re-applied on purpose: it
+    # may have changed again within the same second after the previous fetch).
+    assert result.assets == 2
     assert route.call_count == 3  # one page was enough
     assert route.calls.last.request.url.params["sort"] == "-updatedAt"
     rows = cached(session_factory)

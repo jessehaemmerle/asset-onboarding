@@ -1,4 +1,4 @@
-"""Session, CSRF and the signature-mode lock.
+"""Session and CSRF. (The signature-mode lock lives in the database, see services.protocols.)
 
 The session lives in a signed cookie (Starlette ``SessionMiddleware``): ``HttpOnly``,
 ``SameSite=Lax``, ``Secure`` outside dev. The signature timestamp is renewed on every response
@@ -19,7 +19,6 @@ from app.clock import Clock
 _USER = "user"
 _LOGIN_AT = "login_at"
 _CSRF = "csrf"
-_LOCK = "lock"
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
@@ -76,27 +75,15 @@ async def csrf_protect(request: Request) -> None:
     if request.method in _SAFE_METHODS:
         return
     expected = request.session.get(_CSRF)
+    if not isinstance(expected, str):
+        # No session, no valid token: refuse before reading a single byte of the body.
+        raise HTTPException(status_code=403, detail="CSRF-Prüfung fehlgeschlagen")
     supplied: Any = request.headers.get("x-csrf-token")
     if not supplied:
         content_type = request.headers.get("content-type", "")
         if content_type.startswith(("application/x-www-form-urlencoded", "multipart/form-data")):
             supplied = (await request.form()).get("csrf_token")
-    if (
-        not isinstance(expected, str)
-        or not isinstance(supplied, str)
-        or not hmac.compare_digest(expected.encode(), supplied.encode())
+    if not isinstance(supplied, str) or not hmac.compare_digest(
+        expected.encode(), supplied.encode()
     ):
         raise HTTPException(status_code=403, detail="CSRF-Prüfung fehlgeschlagen")
-
-
-def locked_protocol_id(request: Request) -> int | None:
-    value = request.session.get(_LOCK)
-    return value if isinstance(value, int) else None
-
-
-def lock_for_signature(request: Request, protocol_id: int) -> None:
-    request.session[_LOCK] = protocol_id
-
-
-def unlock(request: Request) -> None:
-    request.session.pop(_LOCK, None)

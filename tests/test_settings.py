@@ -11,7 +11,7 @@ PROD = {
     "oidc_client_id": "client",
     "oidc_client_secret": "secret",
     "auth_allowed_group_id": "group-id",
-    "it_pin_hash": "scrypt$00$00",
+    "it_pin_hash": "scrypt:" + "0" * 32 + ":" + "0" * 64,
     "assetit_client_id": "cid",
     "assetit_client_secret": "csecret",
     "graph_tenant_id": "tenant",
@@ -104,3 +104,50 @@ def test_validation_errors_never_echo_secret_values() -> None:
     with pytest.raises(ValidationError) as excinfo:
         make(session_secret="tooshort-secret-value")
     assert "tooshort-secret-value" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize("value", ["scrypt", "scrypt:00:00", "0000", "scrypt$00$00"])
+def test_malformed_pin_hash_is_rejected_at_start(value: str) -> None:
+    with pytest.raises(ValidationError, match="IT_PIN_HASH"):
+        make(it_pin_hash=value)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "name"),
+    [
+        ({"assetit_base_url": "http://assetit.example.test"}, "ASSETIT_BASE_URL"),
+        (
+            {
+                "person_resolver": "jira",
+                "jira_base_url": "http://jira.example.test",
+                "jira_user_email": "svc@example.test",
+                "jira_api_token": "t",
+            },
+            "JIRA_BASE_URL",
+        ),
+        (
+            {
+                "mail_transport": "smtp",
+                "smtp_host": "relay",
+                "smtp_username": "u",
+                "smtp_password": "p",
+            },
+            "SMTP_STARTTLS",
+        ),
+    ],
+)
+def test_secrets_are_never_sent_over_plain_connections(
+    overrides: dict[str, object], name: str
+) -> None:
+    with pytest.raises(ValidationError, match=name):
+        make(**overrides)
+
+
+def test_smtp_login_with_starttls_is_accepted() -> None:
+    assert make(
+        mail_transport="smtp",
+        smtp_host="relay",
+        smtp_username="u",
+        smtp_password="p",
+        smtp_starttls=True,
+    )

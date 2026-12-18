@@ -10,11 +10,12 @@ from app.auth.session import (
     SignatureLocked,
     current_user,
     end_session,
-    locked_protocol_id,
     session_expired,
     start_session,
 )
 from app.context import get_ctx
+from app.db.session import session_scope
+from app.services.protocols import locked_protocol
 
 
 def require_user(request: Request) -> ItUser:
@@ -35,6 +36,9 @@ def require_user(request: Request) -> ItUser:
 
 def require_unlocked(request: Request, user: ItUser = Depends(require_user)) -> ItUser:  # noqa: B008
     """A logged-in IT user outside signature mode. Used by everything except the signing pages."""
-    if locked_protocol_id(request) is not None:
+    ctx = get_ctx(request)
+    with session_scope(ctx.sessions) as session:
+        locked = locked_protocol(session, user.upn) is not None
+    if locked:
         raise SignatureLocked
     return user

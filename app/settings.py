@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import re
 import secrets
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -16,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ProtocolTypeName = Literal["ONBOARDING", "ADD", "SWAP", "OFFBOARDING"]
+PIN_HASH_PATTERN = re.compile(r"scrypt:[0-9a-f]{32}:[0-9a-f]{64}")
 
 
 class Settings(BaseSettings):
@@ -112,6 +114,17 @@ class Settings(BaseSettings):
             )
             if not self.app_base_url.startswith("https://"):
                 problems.append("APP_BASE_URL must use https:// outside dev")
+            if not self.assetit_base_url.startswith("https://"):
+                problems.append("ASSETIT_BASE_URL must use https:// outside dev")
+            if self.jira_base_url and not self.jira_base_url.startswith("https://"):
+                problems.append("JIRA_BASE_URL must use https:// outside dev")
+
+        if self.it_pin_hash and not PIN_HASH_PATTERN.fullmatch(self.it_pin_hash.get_secret_value()):
+            problems.append("IT_PIN_HASH is not a hash created by `python -m app.auth.pin`")
+        if self.smtp_username and not self.smtp_starttls:
+            problems.append(
+                "SMTP_STARTTLS must be true when SMTP_USERNAME is set (no login in clear)"
+            )
 
         if self.session_secret and len(self.session_secret.get_secret_value()) < 32:
             problems.append("SESSION_SECRET must be at least 32 characters")
@@ -229,12 +242,13 @@ class Texts(_Model):
     hr_approved: bool = False  # SPEC §13.7, open
     confirmation: ConfirmationTexts
 
-    def confirmation_for(self, protocol_type: str) -> str:
+    def confirmation_for(self, protocol_type: str, policy_version: str | None = None) -> str:
+        """Confirmation text; ``policy_version`` is the one stored with the protocol."""
         key = {"ONBOARDING": "ISSUE", "ADD": "ISSUE", "SWAP": "SWAP", "OFFBOARDING": "RETURN"}[
             protocol_type
         ]
         text: str = getattr(self.confirmation, key)
-        return text.replace("{v}", self.policy_version)
+        return text.replace("{v}", policy_version or self.policy_version)
 
 
 def _read_yaml(path: Path) -> dict[str, Any]:

@@ -282,3 +282,36 @@ def test_conditions_enum_is_complete_in_pdf_labels() -> None:
     from app.services.protocols import CONDITION_LABELS
 
     assert set(CONDITION_LABELS) == set(Condition)
+
+
+def test_pdf_states_the_policy_version_the_employee_confirmed(
+    session_factory: SessionFactory, clock: FakeClock
+) -> None:
+    with session_scope(session_factory) as session:
+        protocol = make_signed(session, clock, ProtocolType.ONBOARDING)
+        newer = TEXTS.model_copy(update={"policy_version": "9.9"})  # texts changed afterwards
+        text = pdf_text(
+            render_pdf(protocol, config=CONFIG, texts=newer, signature=protocol.signature_png)
+        )
+
+    assert f"(Version {TEXTS.policy_version})" in text
+    assert "9.9" not in text
+
+
+def test_every_asset_table_has_the_condition_column(
+    session_factory: SessionFactory, clock: FakeClock
+) -> None:
+    onboarding = pdf_text(render(session_factory, clock, ProtocolType.ONBOARDING))
+
+    header = onboarding[onboarding.index("Asset-Tag") : onboarding.index("MB-00001")]
+    for column in ["Bezeichnung", "Modell", "Seriennummer", "Kategorie", "Zustand", "Bemerkung"]:
+        assert column in header
+
+
+def test_very_long_names_still_give_a_valid_file_name(
+    session_factory: SessionFactory, clock: FakeClock
+) -> None:
+    with session_scope(session_factory) as session:
+        protocol = make_signed(session, clock, ProtocolType.ADD, name=f"{'A' * 150} {'B' * 300}")
+
+        assert len(pdf_filename(protocol, CONFIG.timezone)) < 200

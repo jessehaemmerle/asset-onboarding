@@ -684,3 +684,210 @@ def test_logs_of_a_complete_run_contain_no_personal_data(
         assert secret not in output, secret
     for line in output.splitlines():
         json.loads(line)
+
+
+# -- review findings ---------------------------------------------------------------------------
+
+
+def test_signature_lock_survives_a_new_login_and_a_new_session(app: App) -> None:
+    app.seed()
+    draft_id = app.draft()
+    app.post(f"/protocols/{draft_id}/handover")
+
+    app.get("/auth/start")  # log in again on the locked tablet
+    assert app.get("/").headers["location"] == "/sign"
+    assert app.get("/admin").headers["location"] == "/sign"
+
+    app.client.cookies.clear()  # session expired or cookies gone: the lock is not in the cookie
+    assert app.get("/").headers["location"] == "/sign"
+    assert "Hier unterschreiben" in app.get("/sign").text
+
+
+def test_locked_draft_is_neither_replaced_nor_cleaned_up(app: App) -> None:
+    from app.services.cleanup import run_cleanup
+    from app.services.protocols import Direction, DraftInput, ItemInput, create_draft
+
+    app.seed()
+    draft_id = app.draft()
+    app.post(f"/protocols/{draft_id}/handover")
+
+    with session_scope(app.ctx.sessions) as session:  # same IT user, other device
+        create_draft(
+            session,
+            ptype=ProtocolType.ONBOARDING,
+            employee=session.get(Person, ACCOUNT),  # type: ignore[arg-type]
+            it_user_upn="ida.it@example.test",
+            it_user_name="Ida IT",
+            data=DraftInput([ItemInput(1, Direction.OUT)], [], ""),
+            config=CONFIG,
+            texts=TEXTS,
+            clock=app.clock,
+        )
+    app.clock.advance(hours=30)
+    app.client.cookies.clear()
+    run_cleanup(app.ctx.sessions, app.clock, CONFIG.cleanup, app.ctx.settings.pdf_dir)
+
+    assert app.protocol(draft_id).status == Status.DRAFT
+    assert app.get("/").headers["location"] == "/sign"
+    assert "MB-00002" in app.get("/sign").text  # still the protocol that was handed over
+    app._csrf = None
+    assert app.post("/sign/unlock", {"pin": PIN}).headers["location"] == f"/protocols/{draft_id}"
+    assert app.get("/").status_code == 200
+
+
+def test_second_handover_is_impossible_while_one_is_being_signed(app: App) -> None:
+    app.seed()
+    first = app.draft()
+    app.post(f"/protocols/{first}/handover")
+    with session_scope(app.ctx.sessions) as session:
+        other = Protocol(
+            type="ADD",
+            status=Status.DRAFT,
+            employee_account_id="x",
+            employee_name="X Y",
+            it_user_upn="ida.it@example.test",
+            it_user_name="Ida IT",
+            policy_version="1",
+            created_at=app.clock.now(),
+        )
+        session.add(other)
+        session.flush()
+        other_id = other.id
+
+    assert app.post(f"/protocols/{other_id}/handover").headers["location"] == "/sign"
+    assert app.sign().status_code == 303
+    assert app.protocol(first).status != Status.DRAFT
+    assert app.protocol(other_id).status == Status.DRAFT
+
+
+def test_returned_asset_awaiting_checkin_is_not_offered_as_new(app: App) -> None:
+    app.seed((1, 2))
+    first = app.draft("ONBOARDING", {"out": ["1", "2"]})
+    app.post(f"/protocols/{first}/handover")
+    app.sign()
+    app.post("/sign/unlock", {"pin": PIN})
+    off = app.draft(
+        "OFFBOARDING",
+        {"status_1": "RETURNED", "cond_1": "OK", "status_2": "MISSING"},
+    )
+    app.post(f"/protocols/{off}/handover")
+    app.sign()
+    app.post("/sign/unlock", {"pin": PIN})
+
+    # Asset 1 is returned on paper but still assigned in AssetIT (check-in comes afterwards).
+    add = app.get(f"{BASE}/ADD").text
+    offboarding = app.get(f"{BASE}/OFFBOARDING").text
+
+    assert checked(add, "out") == []
+    assert "noch nicht eingecheckt" in add
+    assert 'name="status_1"' not in offboarding  # no second decision about the returned notebook
+    assert 'name="status_2"' in offboarding  # the missing monitor is still owed
+    assert "MB-00001" in offboarding
+    assert "Rückgabe bereits protokolliert" in offboarding
+
+
+def test_pages_work_with_assetit_attached(tmp_path: Path, clock: FakeClock) -> None:
+    """Regression: reading the sync status inside the page's own transaction hung for 15 s."""
+    from app.db.session import create_db_engine, create_session_factory
+    from app.services.sync import SyncService
+
+    settings = make_settings(tmp_path)
+    engine = create_db_engine(settings.database_url)
+    sync = SyncService(object(), create_session_factory(engine), clock, CONFIG.sync)  # type: ignore[arg-type]
+    application = create_app(settings, clock=clock, config=CONFIG, texts=TEXTS, sync=sync)
+    with TestClient(application) as client:
+        helper = App(client, clock, FakeUploader(), FakeMailer())
+        helper.seed()
+        draft_id = helper.draft()
+        for path in [
+            "/",
+            f"{BASE}/SWAP",
+            f"{BASE}/OFFBOARDING",
+            f"/protocols/{draft_id}",
+            "/admin",
+            "/sync/status",
+        ]:
+            assert helper.get(path).status_code == 200, path
+        assert helper.post(f"{BASE}/ONBOARDING", {"out": ["99"]}).status_code == 422
+        assert "Noch kein Stand aus AssetIT" in helper.get("/").text
+    engine.dispose()
+
+
+def test_nested_transactions_fail_fast_instead_of_waiting() -> None:
+    from app.db.session import create_db_engine, create_session_factory
+
+    factory = create_session_factory(create_db_engine("sqlite:///:memory:"))
+
+    with (
+        session_scope(factory),
+        pytest.raises(RuntimeError, match="nested"),
+        session_scope(factory),
+    ):
+        pass
+    with session_scope(factory):  # the guard is released again
+        pass
+
+
+def test_oversized_bodies_are_cut_off_even_without_content_length(app: App) -> None:
+    def chunks() -> Iterator[bytes]:
+        yield b"q="
+        for _ in range(8):
+            yield b"x" * (1024 * 1024)
+
+    response = app.client.post(
+        "/people/search",
+        content=chunks(),
+        headers={"X-CSRF-Token": app.csrf, "Content-Type": "application/x-www-form-urlencoded"},
+    )
+    declared = app.client.post(
+        "/people/search", content=b"x" * (7 * 1024 * 1024), headers={"X-CSRF-Token": app.csrf}
+    )
+
+    assert response.status_code == 413
+    assert declared.status_code == 413
+
+
+def test_body_is_not_read_at_all_without_a_session(tmp_path: Path, clock: FakeClock) -> None:
+    application = create_app(make_settings(tmp_path, auth_dev_user=None), clock=clock)
+    consumed = 0
+
+    def chunks() -> Iterator[bytes]:
+        nonlocal consumed
+        for _ in range(4):
+            consumed += 1
+            yield b"x" * (1024 * 1024)
+
+    with TestClient(application) as client:
+        response = client.post(
+            "/logout",
+            content=chunks(),
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+
+    assert response.status_code == 403
+    assert consumed <= 1
+
+
+def test_only_the_configured_host_is_served_in_production(tmp_path: Path) -> None:
+    from tests.test_settings import PROD
+
+    settings = Settings(_env_file=None, **{**PROD, "data_dir": tmp_path})  # type: ignore[arg-type]
+    hosts = next(
+        m for m in create_app(settings).user_middleware if m.cls.__name__ == "TrustedHostMiddleware"
+    ).kwargs["allowed_hosts"]
+
+    assert hosts == ["127.0.0.1", "localhost", "uebergabe.example.test"]
+
+
+def test_pin_guard_does_not_grant_extra_guesses_to_parallel_requests(clock: FakeClock) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.auth.pin import PinGuard
+
+    guard = PinGuard(clock, max_attempts=5, lockout_seconds=300)
+    stored = hash_pin(PIN)
+    with ThreadPoolExecutor(max_workers=20) as pool:
+        results = list(pool.map(lambda i: guard.check("ida", f"{i:06d}", stored), range(40)))
+
+    evaluated = [r for r in results if not r.locked_seconds or r.locked_seconds == 300]
+    assert len(evaluated) == 5  # everything after the fifth wrong PIN was refused unseen

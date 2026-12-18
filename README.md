@@ -47,14 +47,14 @@ Voraussetzungen: Python 3.12, [uv](https://docs.astral.sh/uv/), für PDFs die Pa
 
 ```bash
 uv sync
-cp .env.example .env        # ENV=dev lassen, AUTH_DEV_USER einkommentieren
+cp .env.example .env        # ENV=dev setzen, AUTH_DEV_USER einkommentieren
 uv run python scripts/dev_seed.py   # erfundene Personen und Geräte
 uv run uvicorn app.main:app --reload
 ```
 
 Mit `ENV=dev` gilt: Anmeldung ohne SSO als `AUTH_DEV_USER`, Mails werden nur protokolliert
 (`MAIL_TRANSPORT=console`), der SharePoint-Upload wird übersprungen, solange Graph nicht
-konfiguriert ist, und die IT-PIN lautet `0000`, solange kein `IT_PIN_HASH` gesetzt ist. Mit
+konfiguriert ist, und die IT-PIN lautet `000000`, solange kein `IT_PIN_HASH` gesetzt ist. Mit
 `ENV=prod` ist nichts davon möglich; die App startet dann nur mit vollständiger Konfiguration.
 
 | Zweck | Befehl |
@@ -64,7 +64,8 @@ konfiguriert ist, und die IT-PIN lautet `0000`, solange kein `IT_PIN_HASH` geset
 | Migration erzeugen | `uv run alembic revision --autogenerate -m "<msg>"` |
 | Migration anwenden | `uv run alembic upgrade head` (passiert beim App-Start automatisch) |
 | Sync von Hand | `uv run python -m app.sync --full` bzw. `--incremental` |
-| Container | `docker compose up --build` |
+| Container (Produktion) | `docker compose up --build` |
+| Container zum Ausprobieren | `docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build` |
 | Lockfile für das Image | `uv lock && uv export --no-dev --format requirements-txt -o requirements.lock` |
 
 Tests machen keine echten Netzwerkaufrufe (HTTP ist mit `respx` gemockt, ein Guard in
@@ -166,7 +167,7 @@ In beiden Fällen `MAIL_SENDER` setzen und die Empfänger in `config/app.yaml` e
 ### 5. IT-PIN und Session-Secret
 
 ```bash
-python -m app.auth.pin                                         # fragt die PIN ab, gibt IT_PIN_HASH=… aus
+python -m app.auth.pin                                         # fragt die PIN ab (mind. 6 Zeichen), gibt IT_PIN_HASH=… aus
 python -c "import secrets; print(secrets.token_urlsafe(48))"   # SESSION_SECRET
 ```
 
@@ -191,6 +192,8 @@ curl -s http://127.0.0.1:8000/healthz    # {"status":"ok"}
 - Der Container lauscht nur auf `127.0.0.1:8000`; davor steht der vorhandene nginx mit internem
   Zertifikat. Die App ist nicht für das Internet gedacht.
 - **Genau eine Instanz, ein Worker.** Scheduler und Rate-Limiter leben im Prozess.
+- `docker-compose.yml` setzt `ENV=prod` fest. Fehlt ein Pflichtwert, startet der Container nicht
+  und nennt den fehlenden Wert im Log; es gibt keinen stillen Rückfall auf Testbetrieb.
 - Der Container läuft als unprivilegierter Benutzer mit schreibgeschütztem Dateisystem; nur
   `/data` (Volume) und `/tmp` sind beschreibbar.
 
@@ -225,7 +228,7 @@ Protokollliste mit Filter, Personenpflege, Audit-Log.
 | AssetIT nicht erreichbar | Sync schlägt fehl, Cache bleibt unverändert, Anzeige „Letzter Abruf fehlgeschlagen“ | Protokolle sind mit dem letzten Stand weiter möglich |
 | Gerät fehlt in der Liste | | in AssetIT auschecken, dann am Tablet „Aktualisieren“ |
 | Person ohne Namen | Vorgang ist gesperrt | Admin > Personen pflegen |
-| Tablet hängt im Unterschriftsmodus | gewollt | „Für die IT“ aufklappen, PIN eingeben |
+| Tablet hängt im Unterschriftsmodus | gewollt; die Sperre hängt am Protokoll und übersteht Neuanmeldung, Ablauf der Sitzung und Neustart | „Für die IT“ aufklappen, PIN eingeben (geht auch von einem anderen Gerät desselben IT-Benutzers unter `/sign`) |
 | PIN fünfmal falsch | Sperre für 5 Minuten | warten |
 | Neustart während Upload oder Mail | beim Start und alle 5 Minuten werden offene Protokolle fortgesetzt | nichts |
 
@@ -246,7 +249,8 @@ gestopptem Container. Die Sicherung enthält personenbezogene Daten: verschlüss
 die Wiederherstellung einmal testen. Die verbindliche Ablage der PDFs ist SharePoint.
 
 **Aufräumen (stündlich):** lokale PDFs 30 Tage nach dem Upload abgeschlossener Protokolle
-(`cleanup.local_pdf_retention_days`), Entwürfe nach 24 Stunden. Das Unterschriftsbild wird
+(`cleanup.local_pdf_retention_days`), Entwürfe nach 24 Stunden. Solange die Mail eines
+Protokolls noch aussteht, bleibt sein PDF liegen (es wird für den Anhang gebraucht). Das Unterschriftsbild wird
 gelöscht, sobald das PDF existiert; der SHA-256-Hash des PDFs bleibt in der Datenbank.
 
 **Zugriff entziehen:** Benutzer aus der Gruppe entfernen (wirkt beim nächsten Login, spätestens
@@ -263,8 +267,11 @@ Dateien (HTMX, signature_pad, Fonts) liegen lokal, siehe `app/web/static/vendor/
   `HttpOnly`, `Secure`, `SameSite=Lax`, 15 Minuten Leerlauf, höchstens 10 Stunden.
 - CSRF-Token auf jedem POST, strikte Content-Security-Policy ohne Inline-Skripte, keine
   externen Ressourcen.
-- Der Unterschriftsmodus sperrt serverseitig alles außer den Unterschriftsseiten; verlassen nur
-  mit IT-PIN (scrypt-Hash, Sperre nach Fehlversuchen).
+- Der Unterschriftsmodus sperrt serverseitig alles außer den Unterschriftsseiten. Die Sperre
+  gilt für den IT-Benutzer, der übergeben hat, auf allen seinen Sitzungen, und endet nur mit der
+  IT-PIN (scrypt-Hash, Sperre nach fünf Fehlversuchen).
+- Anfragen sind auf 6 MB begrenzt (auch ohne `Content-Length`); der Host-Header muss zu
+  `APP_BASE_URL` passen.
 - Least Privilege: AssetIT nur lesend, Graph mit `Sites.Selected` (eine Site) und `Mail.Send`
   (eine Mailbox).
 - Datenminimierung: Unterschrift nur im PDF, lokale PDFs befristet, keine Personendaten in Logs.
@@ -289,6 +296,16 @@ Aus `SPEC.md` §13. Nichts davon ist geraten; alles liegt hinter Konfiguration.
 | 8 | Tablet, Kiosk-Modus | keine Abhängigkeit im Code; siehe Deployment |
 | 9 | Mengengerüst | `sync.full_interval_minutes` |
 | 10 | `sort=-updatedAt` | `sync.incremental_enabled: false`, mit automatischem Rückfall |
+
+Bewusste Abweichungen bzw. Auslegungen:
+
+- **Rückgabe protokolliert, Check-in noch offen:** Ein laut Protokoll zurückgegebenes Gerät, das
+  in AssetIT noch zugewiesen ist, gilt nicht als neu. Es wird erst wieder vorausgewählt, wenn
+  AssetIT einen Check-out (`lastCheckout`) nach der Rückgabe zeigt; von Hand ankreuzen geht immer.
+- **Live-Suche beim Tausch:** nutzt `GET /assets?query=` statt `/assets/search`, weil nur dieser
+  Endpunkt auch Seriennummern findet.
+- **Offboarding ohne Geräte** ist nicht möglich (ein Protokoll braucht mindestens ein Gerät).
+- **Mail doppelt** ist in genau einem Absturzfenster möglich (siehe Sicherheit und Datenschutz).
 
 Zusätzlich offen: SPEC §6.2 nennt für die Mapping-Variante einen Abgleich mit Entra ID über
 Graph `GET /users`. Dafür wäre eine weitere Graph-Berechtigung nötig (`User.Read.All` oder

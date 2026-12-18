@@ -222,14 +222,15 @@ class SyncService:
         complete = total is None or received >= total
         removed = 0
         with session_scope(self._sessions) as session:
+            if not seen and session.scalar(select(func.count()).select_from(AssetCache)):
+                # An empty answer is far more likely a glitch than "all assets deleted": keep the
+                # cache and report the sync as failed, so that the UI does not claim a fresh state.
+                raise AssetITError("AssetIT returned no assets; the cache was kept")
             if complete and seen:
                 stale = set(session.scalars(select(AssetCache.asset_id))) - seen
                 for chunk in _chunks(sorted(stale), 500):
                     session.execute(delete(AssetCache).where(AssetCache.asset_id.in_(chunk)))
                 removed = len(stale)
-            elif not seen:
-                # An empty answer is far more likely a glitch than "all assets deleted".
-                log_event(log, "sync.empty_result_ignored", logging.WARNING)
             set_state(session, LAST_FULL, begun_at.isoformat())
             set_state(session, LAST_ERROR, None)
             if newest is not None:
@@ -250,8 +251,9 @@ class SyncService:
             stamps = [a.updated_at for a in page.values if a.updated_at is not None]
             if any(later > earlier for earlier, later in pairwise(stamps)):
                 raise _SortNotHonoured
-            # ">=": re-apply assets sharing the watermark second, they may have been cut by paging.
-            fresh = [a for a in page.values if a.updated_at is None or a.updated_at > watermark]
+            # ">=": assets sharing the watermark's timestamp are applied again; they may have
+            # changed once more within the same second after the previous fetch.
+            fresh = [a for a in page.values if a.updated_at is None or a.updated_at >= watermark]
             skipped += page.skipped
             newest = self._store(fresh, lookups, newest)
             changed += len(fresh)

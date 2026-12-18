@@ -118,3 +118,15 @@ def test_alert_names_the_failing_step_and_links_to_admin(
     assert "GraphError: HTTP 503" in message.html
     assert 'href="https://uebergabe.example.test/admin"' in message.html
     assert "Jürgen" not in message.html  # the alarm needs no personal data
+
+
+def test_alert_for_a_failing_pdf_does_not_claim_the_pdf_exists(
+    session_factory: SessionFactory, clock: FakeClock
+) -> None:
+    with session_scope(session_factory) as session:
+        protocol = make_signed(session, clock, ProtocolType.ADD)
+        message = build_alert_mail(protocol, CONFIG, "https://uebergabe.example.test/admin")
+
+    assert "PDF-Erzeugung" in message.subject
+    assert "liegt lokal" not in message.html
+    assert "Unterschrift ist in der Datenbank gesichert" in message.html

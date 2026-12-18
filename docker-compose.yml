@@ -6,6 +6,7 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
+      ENV: prod                  # fest: Dev-Modus nur über docker-compose.dev.yml
       DATA_DIR: /data
       CONFIG_DIR: /app/config
     ports:
@@ -15,7 +16,8 @@ services:
       - ./config:/app/config:ro  # app.yaml, texts.yaml, optional logo
     read_only: true
     tmpfs:
-      - /tmp
+      - /tmp:size=64m
+    mem_limit: 768m
     cap_drop:
       - ALL
     security_opt:

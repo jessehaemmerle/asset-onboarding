@@ -15,7 +15,7 @@ from sqlalchemy import Engine
 
 from app.auth.oidc import build_oauth
 from app.auth.pin import PinGuard, hash_pin
-from app.auth.session import csrf_token, current_user, locked_protocol_id
+from app.auth.session import csrf_token, current_user
 from app.clock import Clock, SystemClock
 from app.db.session import SessionFactory, create_db_engine, create_session_factory, session_scope
 from app.integrations.assetit import AssetITClient, RateLimiter
@@ -35,7 +35,7 @@ from app.services.sync import SyncService
 from app.settings import AppConfig, Settings, Texts, load_app_config, load_texts
 from app.templating import build_environment
 
-DEV_PIN = "0000"
+DEV_PIN = "000000"
 
 
 @dataclass
@@ -62,7 +62,6 @@ class AppContext:
         base = {
             "user": user,
             "csrf_token": csrf_token(request) if user else "",
-            "locked": locked_protocol_id(request) is not None,
             "dev_mode": self.settings.is_dev,
             "organization": self.config.organization,
             "step": 0,

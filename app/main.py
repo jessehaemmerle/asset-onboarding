@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Any
 from urllib.parse import urlparse
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app import __version__
 from app.admin.routes import router as admin_router
@@ -38,6 +39,57 @@ CONTENT_SECURITY_POLICY = (
     "font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; "
     "frame-ancestors 'none'"
 )
+
+
+class _BodyTooLarge(Exception):
+    pass
+
+
+class BodyLimitMiddleware:
+    """Caps request bodies by counting the bytes actually received.
+
+    A declared ``Content-Length`` is checked up front; chunked bodies without one are cut off as
+    soon as they exceed the limit, so nothing can make the single worker buffer unbounded data.
+    """
+
+    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+        self._app = app
+        self._max_bytes = max_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+        declared = dict(scope["headers"]).get(b"content-length")
+        too_large = PlainTextResponse("Anfrage zu groß", status_code=413)
+        if declared is not None and (not declared.isdigit() or int(declared) > self._max_bytes):
+            await too_large(scope, receive, send)
+            return
+        received = 0
+        exceeded = False
+        started = False
+
+        async def counting_receive() -> Message:
+            nonlocal received, exceeded
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > self._max_bytes:
+                    exceeded = True
+                    raise _BodyTooLarge
+            return message
+
+        async def tracking_send(message: Message) -> None:
+            nonlocal started
+            if exceeded and not started:
+                return  # whatever the app answers to the aborted read, the client gets a 413
+            started = started or message["type"] == "http.response.start"
+            await send(message)
+
+        with suppress(_BodyTooLarge):
+            await self._app(scope, counting_receive, tracking_send)
+        if exceeded and not started:
+            await too_large(scope, receive, send)
 
 
 def _redirect(request: Request, target: str) -> Response:
@@ -89,9 +141,6 @@ def create_app(settings: Settings | None = None, **overrides: Any) -> FastAPI:
     async def security_headers(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        length = request.headers.get("content-length", "0")
-        if not length.isdigit() or int(length) > MAX_BODY_BYTES:
-            return Response("Anfrage zu groß", status_code=413)
         response = await call_next(request)
         headers = response.headers
         headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
@@ -106,6 +155,7 @@ def create_app(settings: Settings | None = None, **overrides: Any) -> FastAPI:
             headers["Cache-Control"] = "no-store"
         return response
 
+    app.add_middleware(BodyLimitMiddleware, max_bytes=MAX_BODY_BYTES)  # innermost
     # The signed timestamp is refreshed on every response: max_age is the idle timeout.
     app.add_middleware(
         SessionMiddleware,
@@ -116,9 +166,10 @@ def create_app(settings: Settings | None = None, **overrides: Any) -> FastAPI:
         https_only=not settings.is_dev,
     )
     host = urlparse(settings.app_base_url).hostname or "localhost"
-    app.add_middleware(
-        TrustedHostMiddleware, allowed_hosts=sorted({host, "localhost", "127.0.0.1", "testserver"})
-    )
+    allowed_hosts = {host, "localhost", "127.0.0.1"}  # loopback: container health check
+    if settings.is_dev:
+        allowed_hosts.add("testserver")
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=sorted(allowed_hosts))
 
     @app.exception_handler(NotAuthenticated)
     async def not_authenticated(request: Request, exc: NotAuthenticated) -> Response:
