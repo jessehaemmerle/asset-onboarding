@@ -209,6 +209,12 @@ def test_csv_import_requires_the_header() -> None:
         ("Anna Maria Huber", ("Anna Maria", "Huber")),
         ("Muster, Max", ("Max", "Muster")),
         ("Cher", ("", "Cher")),
+        ("Max van der Berg", ("Max", "van der Berg")),
+        ("Alexander Van der Bellen", ("Alexander", "Van der Bellen")),
+        ("Maria von Trapp", ("Maria", "von Trapp")),
+        ("Leonardo da Vinci", ("Leonardo", "da Vinci")),
+        ("von Trapp", ("", "von Trapp")),
+        ("Jan de", ("Jan", "de")),
         ("  Jürgen   Österreicher ", ("Jürgen", "Österreicher")),
     ],
 )
@@ -399,3 +405,61 @@ def test_person_without_a_name_is_listed_as_unnamed(
         hits = search_people(session, "")
 
     assert [(h.account_id, h.known) for h in hits] == [(A1, False)]
+
+
+# -- first and last name kept apart ---------------------------------------------------------------
+
+
+async def test_directory_supplies_given_name_and_surname(
+    session_factory: SessionFactory, clock: FakeClock
+) -> None:
+    from app.integrations.persons import DirectoryUser
+    from app.services.people import enrich_from_directory, name_parts
+
+    with session_scope(session_factory) as session:
+        upsert_person(session, PersonInfo(A1, "", upn="max@example.test"), clock)
+    directory = StubDirectory(
+        {"max@example.test": DirectoryUser("Bergen Max van", None, None, "Max", "van Bergen")}
+    )
+
+    await enrich_from_directory(session_factory, directory, clock)
+
+    person = people(session_factory)[A1]
+    assert (person.given_name, person.surname) == ("Max", "van Bergen")
+    assert name_parts(person.display_name, person.given_name, person.surname) == (
+        "Max",
+        "van Bergen",
+    )
+
+
+def test_name_parts_fall_back_to_splitting_the_display_name() -> None:
+    from app.services.people import name_parts
+
+    assert name_parts("Max van der Berg", None, None) == ("Max", "van der Berg")
+    assert name_parts("Max van der Berg", "Max", "") == ("Max", "van der Berg")  # no surname: split
+    assert name_parts("Egal", "Anna Maria", "Huber") == ("Anna Maria", "Huber")
+
+
+def test_editing_a_person_replaces_stale_name_parts(
+    session_factory: SessionFactory, clock: FakeClock
+) -> None:
+    with session_scope(session_factory) as session:
+        upsert_person(
+            session, PersonInfo(A1, "Max Muster", given_name="Max", surname="Muster"), clock
+        )
+        person = upsert_person(session, PersonInfo(A1, "Max Huber-Muster"), clock)
+
+        assert (person.given_name, person.surname) == (None, None)  # not "Muster" any more
+
+
+def test_csv_may_carry_given_name_and_surname() -> None:
+    text = (
+        "account_id;display_name;given_name;surname\n"
+        f"{A1};Max van der Berg;Max;van der Berg\n{A2};Erika Beispiel;;\n"
+    )
+
+    rows, errors = parse_persons_csv(text)
+
+    assert errors == []
+    assert (rows[0].given_name, rows[0].surname) == ("Max", "van der Berg")
+    assert (rows[1].given_name, rows[1].surname) == (None, None)

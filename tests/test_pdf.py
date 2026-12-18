@@ -315,3 +315,66 @@ def test_very_long_names_still_give_a_valid_file_name(
         protocol = make_signed(session, clock, ProtocolType.ADD, name=f"{'A' * 150} {'B' * 300}")
 
         assert len(pdf_filename(protocol, CONFIG.timezone)) < 200
+
+
+def test_protocol_snapshots_the_name_parts_of_the_person(
+    session_factory: SessionFactory, clock: FakeClock
+) -> None:
+    from app.db.models import Person
+    from app.services.outbox import employee_folder
+    from app.services.protocols import Direction, DraftInput, ItemInput, create_draft, sign_protocol
+    from tests.factories import ACCOUNT, seed_employee
+
+    with session_scope(session_factory) as session:
+        seed_employee(session, clock, name="Max van der Berg")
+        person = session.get(Person, ACCOUNT)
+        assert person is not None
+        person.given_name, person.surname = "Maximilian", "Berg"
+        protocol = create_draft(
+            session,
+            ptype=ProtocolType.ONBOARDING,
+            employee=person,
+            it_user_upn="ida.it@example.test",
+            it_user_name="Ida IT",
+            data=DraftInput([ItemInput(1, Direction.OUT)], [], ""),
+            config=CONFIG,
+            texts=TEXTS,
+            clock=clock,
+        )
+        sign_protocol(session, protocol, b"png", clock)
+        person.given_name, person.surname = "Später", "Geändert"  # the protocol keeps its own copy
+
+        assert (protocol.employee_given_name, protocol.employee_surname) == ("Maximilian", "Berg")
+        assert pdf_filename(protocol, CONFIG.timezone) == (
+            "2026-12-18_Onboarding_Berg_Maximilian_UEB-2026-0001.pdf"
+        )
+        assert employee_folder(protocol) == "Berg_Maximilian"
+
+
+def test_name_with_particles_is_filed_under_the_full_surname(
+    session_factory: SessionFactory, clock: FakeClock
+) -> None:
+    with session_scope(session_factory) as session:
+        protocol = make_signed(session, clock, ProtocolType.ADD, name="Max van der Berg")
+
+        assert pdf_filename(protocol, CONFIG.timezone) == (
+            "2026-12-18_Ausgabe_van-der-Berg_Max_UEB-2026-0001.pdf"
+        )
+
+
+def test_tables_follow_the_parties_block_without_a_hole(
+    session_factory: SessionFactory, clock: FakeClock
+) -> None:
+    """Regression: a grid inside the flex row made WeasyPrint reserve twice the height."""
+    reader = PdfReader(io.BytesIO(render(session_factory, clock, ProtocolType.SWAP)))
+    positions: dict[str, float] = {}
+
+    def visitor(text: str, cm: list[float], tm: list[float], font: object, size: float) -> None:
+        for key in ("Abfüllung", "Ausgegeben"):
+            if text.strip().startswith(key):
+                positions.setdefault(key, tm[5])
+
+    reader.pages[0].extract_text(visitor_text=visitor)
+
+    gap = abs(positions["Ausgegeben"] - positions["Abfüllung"])
+    assert 20 < gap < 55  # one line plus the heading's margin, in points

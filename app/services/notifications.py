@@ -9,7 +9,7 @@ from jinja2 import Environment
 from app.db.models import Protocol
 from app.integrations.graph import MAX_ATTACHMENT_BYTES
 from app.integrations.mail import Attachment, MailMessage
-from app.services.people import split_name
+from app.services.people import protocol_name_parts
 from app.services.protocols import (
     TYPE_LABELS,
     Direction,
@@ -38,7 +38,7 @@ def build_protocol_mail(
     items = list(protocol.items)
     returned = [i for i in items if i.return_status == ReturnStatus.RETURNED]
     attached = len(pdf) <= MAX_ATTACHMENT_BYTES
-    first, last = split_name(protocol.employee_name)
+    first, last = protocol_name_parts(protocol)
     html = (
         _environment(config.timezone)
         .get_template("mail/protocol.html")

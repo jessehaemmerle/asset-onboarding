@@ -25,11 +25,14 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>Konto-ID (Atlassian)<input type="text" name="account_id" required maxlength="128" value="{{ edit.account_id if edit else '' }}"></label>
     <label>Name (Vorname Nachname){{ ", leer lassen bei UPN" if entra != "off" else "" }}<input type="text" name="display_name" {{ "" if entra != "off" else "required" }} maxlength="200" value="{{ edit.display_name if edit else '' }}"></label>
+    <label>Vorname (optional)<input type="text" name="given_name" maxlength="200" value="{{ (edit.given_name or '') if edit else '' }}"></label>
+    <label>Nachname (optional)<input type="text" name="surname" maxlength="200" value="{{ (edit.surname or '') if edit else '' }}"></label>
     <label>E-Mail<input type="email" name="email" maxlength="320" value="{{ (edit.email or '') if edit else '' }}"></label>
     <label>UPN<input type="text" name="upn" maxlength="320" value="{{ (edit.upn or '') if edit else '' }}"></label>
     <label>Abteilung<input type="text" name="department" maxlength="200" value="{{ (edit.department or '') if edit else '' }}"></label>
     <button class="button button-primary" type="submit">Speichern</button>
   </form>
+  <p class="hint">Dateiname und SharePoint-Ordner heißen „Nachname_Vorname“. Ohne getrennte Angabe gilt das letzte Wort des Namens als Nachname, samt Zusätzen wie „van der“ oder „von“.</p>
 </section>
 
 {% if unknown %}
@@ -48,7 +51,7 @@
 
 <section>
   <h2>CSV-Import</h2>
-  <p class="hint">UTF-8, Trennzeichen Komma oder Strichpunkt, Kopfzeile: account_id;display_name;email;upn;department. Bei einem Fehler wird nichts importiert.{% if entra != "off" %} Mit UPN darf der Name leer bleiben; er wird nach dem Import aus Entra ID ergänzt (Seite danach neu laden).{% endif %}</p>
+  <p class="hint">UTF-8, Trennzeichen Komma oder Strichpunkt, Kopfzeile: account_id;display_name;email;upn;department, optional given_name;surname. Bei einem Fehler wird nichts importiert.{% if entra != "off" %} Mit UPN darf der Name leer bleiben; er wird nach dem Import aus Entra ID ergänzt (Seite danach neu laden).{% endif %}</p>
   <form class="filters" method="post" action="/admin/persons/import" enctype="multipart/form-data">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>Datei<input type="file" name="file" accept=".csv,text/csv" required></label>

@@ -22,7 +22,7 @@ from weasyprint.urls import FatalURLFetchingError, URLFetcher
 
 from app.db.models import Protocol
 from app.db.session import SessionFactory, session_scope
-from app.services.people import split_name
+from app.services.people import protocol_name_parts
 from app.services.protocols import (
     FILE_LABELS,
     Direction,
@@ -55,7 +55,7 @@ def pdf_filename(protocol: Protocol, timezone: str = "Europe/Vienna") -> str:
     """``{YYYY-MM-DD}_{Vorgang}_{Nachname}_{Vorname}_{Protokollnr}.pdf``"""
     if protocol.signed_at is None or protocol.number is None:
         raise ValueError("protocol is not signed")
-    first, last = split_name(protocol.employee_name)
+    first, last = protocol_name_parts(protocol)
     parts = [
         protocol.signed_at.astimezone(ZoneInfo(timezone)).strftime("%Y-%m-%d"),
         FILE_LABELS[ProtocolType(protocol.type)],

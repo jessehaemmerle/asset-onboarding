@@ -41,7 +41,7 @@
 * { box-sizing: border-box; }
 html { font: 400 10.5pt/1.4 "Barlow", sans-serif; color: #16201d; }
 body { margin: 0; }
-h1, h2, p, dl, dd, table { margin: 0; }
+h1, h2, p, table { margin: 0; }
 
 .head { display: flex; justify-content: space-between; align-items: flex-start;
         border-bottom: 1.2pt solid #16201d; padding-bottom: 4mm; }
@@ -56,10 +56,6 @@ h1 { font: 700 19pt/1.15 "Barlow Semi Condensed", sans-serif; margin-top: 5mm; }
 .parties section { flex: 1; }
 h2 { font: 600 12pt "Barlow Semi Condensed", sans-serif; margin: 6mm 0 1.5mm; }
 .parties h2 { margin-top: 0; }
-dl { display: grid; grid-template-columns: 24mm 1fr; row-gap: 0.4mm; }
-dt { color: #4a5552; }
-dd { overflow-wrap: anywhere; }
-
 table { width: 100%; border-collapse: collapse; table-layout: fixed; font: 500 10pt/1.3 "Barlow Semi Condensed", sans-serif; }
 thead { display: table-header-group; }
 th { text-align: left; font-weight: 600; border-bottom: 0.8pt solid #16201d; padding: 1.2mm 1.5mm 1.2mm 0; }
@@ -69,6 +65,12 @@ tr { break-inside: avoid; }
 td.tag { font-weight: 700; white-space: nowrap; }
 td.missing { color: #a3261e; font-weight: 700; }
 .empty { color: #4a5552; }
+
+/* Name/value pairs. A plain table: a grid inside the flex row made WeasyPrint reserve
+   about twice the height. */
+.facts { width: auto; font: 400 10.5pt/1.4 "Barlow", sans-serif; table-layout: auto; }
+.facts th { width: 24mm; padding: 0 0 0.4mm; border: 0; font-weight: 400; color: #4a5552; text-align: left; }
+.facts td { padding: 0 0 0.4mm; border: 0; overflow-wrap: anywhere; }
 
 .alert { margin-top: 5mm; border: 1.2pt solid #a3261e; border-left-width: 4pt; padding: 3mm 4mm;
          color: #a3261e; break-inside: avoid; }
@@ -105,17 +107,17 @@ td.missing { color: #a3261e; font-weight: 700; }
 <div class="parties">
   <section>
     <h2>Mitarbeiter</h2>
-    <dl>
-      <dt>Name</dt><dd>{{ protocol.employee_name }}</dd>
-      {% if protocol.employee_email %}<dt>E-Mail</dt><dd>{{ protocol.employee_email }}</dd>{% endif %}
-      {% if protocol.employee_department %}<dt>Abteilung</dt><dd>{{ protocol.employee_department }}</dd>{% endif %}
-    </dl>
+    <table class="facts">
+      <tr><th>Name</th><td>{{ protocol.employee_name }}</td></tr>
+      {% if protocol.employee_email %}<tr><th>E-Mail</th><td>{{ protocol.employee_email }}</td></tr>{% endif %}
+      {% if protocol.employee_department %}<tr><th>Abteilung</th><td>{{ protocol.employee_department }}</td></tr>{% endif %}
+    </table>
   </section>
   <section>
     <h2>IT-Mitarbeiter</h2>
-    <dl>
-      <dt>Name</dt><dd>{{ protocol.it_user_name }}</dd>
-    </dl>
+    <table class="facts">
+      <tr><th>Name</th><td>{{ protocol.it_user_name }}</td></tr>
+    </table>
   </section>
 </div>
 

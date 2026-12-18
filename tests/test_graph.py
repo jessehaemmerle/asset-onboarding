@@ -151,6 +151,8 @@ async def test_directory_lookup_reads_name_mail_and_department(graph: GraphClien
     route = respx.get(f"{GRAPH}/users/max.muster%23EXT%23@example.test").respond(
         json={
             "displayName": "Max Muster",
+            "givenName": "Max",
+            "surname": "Muster",
             "mail": "max.muster@example.test",
             "userPrincipalName": "max.muster#EXT#@example.test",
             "department": "Brauerei",
@@ -162,9 +164,14 @@ async def test_directory_lookup_reads_name_mail_and_department(graph: GraphClien
         "max.muster#EXT#@example.test"
     )
 
-    assert user == DirectoryUser("Max Muster", "max.muster@example.test", "Brauerei")
+    assert user == DirectoryUser(
+        "Max Muster", "max.muster@example.test", "Brauerei", "Max", "Muster"
+    )
     request = route.calls.last.request
-    assert request.url.params["$select"] == "displayName,mail,userPrincipalName,department"
+    assert (
+        request.url.params["$select"]
+        == "displayName,givenName,surname,mail,userPrincipalName,department"
+    )
     assert request.headers["authorization"] == "Bearer graph-token"
     assert request.method == "GET"
 
@@ -181,7 +188,10 @@ async def test_basic_mode_does_not_ask_for_the_department(graph: GraphClient) ->
 
     assert user is not None
     assert (user.email, user.department) == (None, None)
-    assert route.calls.last.request.url.params["$select"] == "displayName,mail,userPrincipalName"
+    assert (
+        route.calls.last.request.url.params["$select"]
+        == "displayName,givenName,surname,mail,userPrincipalName"
+    )
 
 
 @respx.mock

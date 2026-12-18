@@ -130,3 +130,14 @@ def test_alert_for_a_failing_pdf_does_not_claim_the_pdf_exists(
     assert "PDF-Erzeugung" in message.subject
     assert "liegt lokal" not in message.html
     assert "Unterschrift ist in der Datenbank gesichert" in message.html
+
+
+def test_subject_uses_the_stored_first_and_last_name(
+    session_factory: SessionFactory, clock: FakeClock
+) -> None:
+    with session_scope(session_factory) as session:
+        protocol = make_signed(session, clock, ProtocolType.ADD, name="Berg, Max van der")
+        protocol.employee_given_name, protocol.employee_surname = "Max", "van der Berg"
+        message = build_protocol_mail(protocol, b"x", "p.pdf", CONFIG)
+
+    assert message.subject == "[Geräteübergabe] Gerät hinzufügen – Max van der Berg – UEB-2026-0001"

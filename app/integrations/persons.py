@@ -26,6 +26,8 @@ class PersonInfo:
     upn: str | None = None
     department: str | None = None
     source: str = "manual"  # manual | csv | jira
+    given_name: str | None = None
+    surname: str | None = None
 
 
 class PersonLookupError(Exception):
@@ -43,6 +45,8 @@ class DirectoryUser:
     display_name: str | None
     email: str | None
     department: str | None
+    given_name: str | None = None
+    surname: str | None = None
 
 
 class Directory(Protocol):

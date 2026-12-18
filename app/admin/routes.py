@@ -150,7 +150,15 @@ def _render_persons(
         # Unknown account: prefill just the id so that the name can be added.
         edit=person
         or (
-            {"account_id": edit[:128], "display_name": "", "email": "", "upn": "", "department": ""}
+            {
+                "account_id": edit[:128],
+                "display_name": "",
+                "given_name": "",
+                "surname": "",
+                "email": "",
+                "upn": "",
+                "department": "",
+            }
             if edit
             else None
         ),
@@ -173,6 +181,8 @@ async def save_person(
     email: Annotated[str, Form(max_length=320)] = "",
     upn: Annotated[str, Form(max_length=320)] = "",
     department: Annotated[str, Form(max_length=200)] = "",
+    given_name: Annotated[str, Form(max_length=200)] = "",
+    surname: Annotated[str, Form(max_length=200)] = "",
 ) -> Response:
     ctx = get_ctx(request)
     account_id, display_name, email, upn = (
@@ -196,7 +206,14 @@ async def save_person(
         upsert_person(
             session,
             PersonInfo(
-                account_id, display_name, email or None, upn or None, department or None, "manual"
+                account_id,
+                display_name,
+                email or None,
+                upn or None,
+                department or None,
+                "manual",
+                given_name.strip() or None,
+                surname.strip() or None,
             ),
             ctx.clock,
         )

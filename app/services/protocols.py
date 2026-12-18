@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.clock import Clock
 from app.db.models import AssetCache, Person, Protocol, ProtocolItem
+from app.services.people import name_parts
 from app.settings import AppConfig, Texts
 
 MAX_ITEMS = 200
@@ -432,6 +433,7 @@ def create_draft(
     for old in stale:
         session.delete(old)
 
+    first_name, last_name = name_parts(employee.display_name, employee.given_name, employee.surname)
     protocol = Protocol(
         type=ptype,
         status=Status.DRAFT,
@@ -439,6 +441,8 @@ def create_draft(
         employee_name=employee.display_name.strip(),
         employee_email=employee.email or None,
         employee_department=employee.department or None,
+        employee_given_name=first_name or None,
+        employee_surname=last_name or None,
         it_user_upn=it_user_upn,
         it_user_name=it_user_name,
         accessories_json=json.dumps(

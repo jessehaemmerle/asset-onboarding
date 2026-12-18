@@ -975,3 +975,24 @@ def test_name_stays_mandatory_without_the_directory(app: App) -> None:
         "/admin/persons/import", files={"file": ("p.csv", io.BytesIO(csv), "text/csv")}
     )
     assert broken.status_code == 422
+
+
+def test_first_and_last_name_can_be_maintained_separately(app: App) -> None:
+    saved = app.post(
+        "/admin/persons",
+        {
+            "account_id": ACCOUNT,
+            "display_name": "Max van der Berg",
+            "given_name": "Max",
+            "surname": "van der Berg",
+        },
+    )
+
+    assert saved.status_code == 303
+    with session_scope(app.ctx.sessions) as session:
+        person = session.get(Person, ACCOUNT)
+        assert person is not None
+        assert (person.given_name, person.surname) == ("Max", "van der Berg")
+    edit = app.get(f"/admin/persons?edit={ACCOUNT}").text
+    assert 'name="surname"' in edit
+    assert 'value="van der Berg"' in edit

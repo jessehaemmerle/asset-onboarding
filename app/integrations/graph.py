@@ -249,7 +249,7 @@ class EntraDirectory:
 
     def __init__(self, graph: GraphClient, *, include_department: bool) -> None:
         self._graph = graph
-        self._select = ["displayName", "mail", "userPrincipalName"]
+        self._select = ["displayName", "givenName", "surname", "mail", "userPrincipalName"]
         if include_department:
             self._select.append("department")
 
@@ -270,7 +270,13 @@ class EntraDirectory:
             value = data.get(key)
             return value.strip() if isinstance(value, str) and value.strip() else None
 
-        return DirectoryUser(text("displayName"), text("mail"), text("department"))
+        return DirectoryUser(
+            text("displayName"),
+            text("mail"),
+            text("department"),
+            text("givenName"),
+            text("surname"),
+        )
 
 
 class GraphMailTransport:

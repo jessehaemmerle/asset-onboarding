@@ -28,7 +28,7 @@ from app.logging_setup import log_event
 from app.services.audit import SYSTEM, write_audit
 from app.services.notifications import build_alert_mail, build_protocol_mail
 from app.services.pdf import local_pdf_path, render_and_store_pdf, transliterate
-from app.services.people import split_name
+from app.services.people import protocol_name_parts
 from app.services.protocols import Status, transition
 from app.settings import AppConfig, Texts
 
@@ -66,12 +66,11 @@ class _LocalPdfProblem(Exception):
     pass
 
 
-def employee_folder(employee_name: str) -> str:
+def employee_folder(protocol: Protocol) -> str:
     """``{Nachname}_{Vorname}``, restricted to the same characters as the file name."""
-    first, last = split_name(employee_name)
-    return "_".join(
-        part for part in (transliterate(last) or "Person", transliterate(first)) if part
-    )
+    first, last = protocol_name_parts(protocol)
+    parts = (transliterate(last)[:60] or "Person", transliterate(first)[:60])
+    return "_".join(part for part in parts if part)
 
 
 def _summary(exc: BaseException) -> str:
@@ -264,7 +263,7 @@ class Outbox:
     async def _upload(self, protocol_id: int) -> bool:
         with session_scope(self._sessions) as session:
             protocol = self._get(session, protocol_id)
-            folder = employee_folder(protocol.employee_name)
+            folder = employee_folder(protocol)
             filename = protocol.pdf_path or ""
             try:
                 content = self._read_pdf(protocol)

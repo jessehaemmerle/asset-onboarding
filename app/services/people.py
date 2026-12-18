@@ -13,7 +13,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.clock import Clock
-from app.db.models import AssetCache, Person
+from app.db.models import AssetCache, Person, Protocol
 from app.db.session import SessionFactory, session_scope
 from app.integrations.persons import Directory, PersonInfo, PersonLookupError, PersonResolver
 from app.logging_setup import log_event
@@ -23,7 +23,15 @@ log = logging.getLogger(__name__)
 _HUMAN_SOURCES = {"manual", "csv"}
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 CSV_COLUMNS = ("account_id", "display_name", "email", "upn", "department")
-CSV_LIMITS = {"account_id": 128, "display_name": 200, "email": 320, "upn": 320, "department": 200}
+CSV_LIMITS = {
+    "account_id": 128,
+    "display_name": 200,
+    "email": 320,
+    "upn": 320,
+    "department": 200,
+    "given_name": 200,
+    "surname": 200,
+}
 MAX_CSV_ROWS = 5000
 
 
@@ -36,6 +44,9 @@ def upsert_person(session: Session, info: PersonInfo, clock: Clock) -> Person:
     elif row.source in _HUMAN_SOURCES and info.source not in _HUMAN_SOURCES:
         return row
     row.display_name = info.display_name.strip()
+    # Always together with the name: parts left over from an earlier name would be wrong.
+    row.given_name = (info.given_name or "").strip() or None
+    row.surname = (info.surname or "").strip() or None
     row.email = (info.email or "").strip() or None
     row.upn = (info.upn or "").strip() or None
     row.department = (info.department or "").strip() or None
@@ -44,14 +55,43 @@ def upsert_person(session: Session, info: PersonInfo, clock: Clock) -> Person:
     return row
 
 
+# Words that belong to the surname when they stand in front of it ("van der Berg", "von Trapp").
+_SURNAME_PARTICLES = frozenset(
+    {"van", "von", "vom", "zu", "zur", "zum", "de", "der", "den", "het", "ten", "ter", "te"}
+    | {"la", "le", "di", "da", "del", "della"}
+)
+
+
 def split_name(display_name: str) -> tuple[str, str]:
-    """``(first names, last name)``. Accepts "Max Muster" and "Muster, Max"."""
+    """``(first names, last name)`` from a display name.
+
+    Accepts "Max Muster" and "Muster, Max". The last word is the surname, together with any
+    particles directly in front of it. A guess: where first and last name are known separately
+    (Entra ID, CSV, admin form), ``name_parts`` uses those instead.
+    """
     name = " ".join(display_name.split())
     if "," in name:
         last, _, first = name.partition(",")
         return first.strip(), last.strip()
-    first, _, last = name.rpartition(" ")
-    return first, last
+    words = name.split(" ")
+    start = len(words) - 1
+    while start > 0 and words[start - 1].lower() in _SURNAME_PARTICLES:
+        start -= 1
+    return " ".join(words[:start]), " ".join(words[start:])
+
+
+def protocol_name_parts(protocol: Protocol) -> tuple[str, str]:
+    """First and last name of the employee as stored with the protocol."""
+    return name_parts(
+        protocol.employee_name, protocol.employee_given_name, protocol.employee_surname
+    )
+
+
+def name_parts(display_name: str, given_name: str | None, surname: str | None) -> tuple[str, str]:
+    """``(first names, last name)``: the stored parts if there is a surname, else a split."""
+    if surname and surname.strip():
+        return (given_name or "").strip(), surname.strip()
+    return split_name(display_name)
 
 
 def parse_persons_csv(
@@ -98,6 +138,8 @@ def parse_persons_csv(
                     row.get("upn") or None,
                     row.get("department") or None,
                     "csv",
+                    row.get("given_name") or None,
+                    row.get("surname") or None,
                 )
             )
     return ([], errors) if errors else (people, [])
@@ -193,6 +235,16 @@ async def resolve_missing_persons(
     return created
 
 
+def _profile(person: Person) -> tuple[str | None, ...]:
+    return (
+        person.display_name,
+        person.email,
+        person.department,
+        person.given_name,
+        person.surname,
+    )
+
+
 async def enrich_from_directory(
     session_factory: SessionFactory,
     directory: Directory,
@@ -227,11 +279,13 @@ async def enrich_from_directory(
             person = session.get(Person, account_id)
             if person is None:
                 continue
-            before = (person.display_name, person.email, person.department)
+            before = _profile(person)
             person.display_name = user.display_name or person.display_name
             person.email = person.email or user.email
             person.department = user.department or person.department
-            if (person.display_name, person.email, person.department) != before:
+            if user.surname:
+                person.given_name, person.surname = user.given_name, user.surname
+            if _profile(person) != before:
                 person.updated_at = clock.now()
                 updated += 1
     if updated:

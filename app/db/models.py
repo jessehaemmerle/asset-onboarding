@@ -43,6 +43,9 @@ class Protocol(Base):
     employee_name: Mapped[str] = mapped_column(String(200))
     employee_email: Mapped[str | None] = mapped_column(String(320))
     employee_department: Mapped[str | None] = mapped_column(String(200))
+    # First and last name as known when the protocol was drafted (file and folder names).
+    employee_given_name: Mapped[str | None] = mapped_column(String(200))
+    employee_surname: Mapped[str | None] = mapped_column(String(200))
     it_user_upn: Mapped[str] = mapped_column(String(320))
     it_user_name: Mapped[str] = mapped_column(String(200))
     accessories_json: Mapped[str] = mapped_column(Text, default="[]")
@@ -114,6 +117,8 @@ class Person(Base):
 
     account_id: Mapped[str] = mapped_column(String(128), primary_key=True)
     display_name: Mapped[str] = mapped_column(String(200), default="")
+    given_name: Mapped[str | None] = mapped_column(String(200))  # optional; else split the name
+    surname: Mapped[str | None] = mapped_column(String(200))
     email: Mapped[str | None] = mapped_column(String(320))
     upn: Mapped[str | None] = mapped_column(String(320))
     department: Mapped[str | None] = mapped_column(String(200))
