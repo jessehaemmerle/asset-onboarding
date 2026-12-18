@@ -204,7 +204,10 @@ Regeln des Abgleichs:
   Nachname sowie die Abteilung; eine gepflegte E-Mail-Adresse bleibt stehen.
 - Ein von Hand eingetragener Name, der von Entra abweicht, wird **nicht** überschrieben. Die
   Personenliste zeigt dann „Entra ID nennt für diesen UPN …“, damit ein vertippter UPN auffällt.
-  Zum Übernehmen den Namen leeren und speichern. Doppelt vergebene UPNs werden ebenfalls markiert.
+  Stimmt der UPN, übernimmt die Schaltfläche daneben Name, Mail und Abteilung aus Entra ID.
+  Doppelt vergebene UPNs werden ebenfalls markiert.
+- Wird bei einem Eintrag nur der UPN korrigiert, holt die App Name, Mail und Abteilung für den
+  neuen UPN neu, damit keine Daten der zuvor falsch zugeordneten Person stehen bleiben.
 - Eine Zeile nur mit Konto-ID und UPN setzt den UPN und löscht nichts, was schon bekannt ist.
 - Schlägt die Abfrage fehl (fehlende Berechtigung, Drosselung, Ausfall), bricht der Lauf ab
   (Log-Event `person.directory_failed`); alles andere läuft weiter, der nächste Lauf folgt am
@@ -216,7 +219,7 @@ fragt nur die hinterlegten UPNs einzeln ab.
 **Vor- und Nachname:** Dateiname und SharePoint-Ordner heißen `Nachname_Vorname`. Kommen Vor- und
 Nachname getrennt aus Entra ID, der CSV (`given_name;surname`) oder dem Formular, gelten diese.
 Sonst wird der Anzeigename zerlegt: letztes Wort samt Zusätzen wie „van der“ oder „von“ ist der
-Nachname; Titel („Dr.“, „, MSc“) und Klammerzusätze („(Extern)“) zählen nicht mit. Jedes
+Nachname; Titel („Dr.“, „Mag.a“, „MSc“) und Klammerzusätze („(Extern)“) zählen nicht mit. Jedes
 Protokoll speichert beides beim Anlegen, spätere Änderungen an der Person benennen nichts um.
 
 ## Deployment

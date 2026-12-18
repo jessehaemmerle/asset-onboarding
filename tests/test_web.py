@@ -1015,6 +1015,8 @@ def test_admin_warns_about_directory_mismatch_and_shared_upns(
     assert "Erika Anders" in page  # unchanged
     assert "Entra ID nennt für diesen UPN „Max Muster“" in page
     assert "UPN mehrfach vergeben" in page
+    encoded = ACCOUNT.replace(":", "%3A")
+    assert f'action="/admin/persons/{encoded}/adopt"' in page  # the way to accept the directory
     with session_scope(app.ctx.sessions) as session:
         actions = [a.action for a in session.scalars(select(AuditLog))]
     assert "person_directory_applied" in actions  # acc-2 took its name from the directory
@@ -1037,3 +1039,95 @@ def test_dev_starts_with_incomplete_graph_settings(tmp_path: Path, clock: FakeCl
     with TestClient(create_app(settings, clock=clock)) as client:
         assert client.get("/healthz").status_code == 200
         assert client.app.state.ctx.directory is None  # type: ignore[attr-defined]
+
+
+def test_directory_data_can_be_adopted_explicitly(entra_app: tuple[App, FakeDirectory]) -> None:
+    app, _ = entra_app
+    app.post(
+        "/admin/persons",
+        {
+            "account_id": ACCOUNT,
+            "display_name": "Erika Anders",
+            "email": "erika@example.test",
+            "upn": "max@example.test",
+        },
+    )
+
+    blank = app.post(
+        "/admin/persons", {"account_id": ACCOUNT, "display_name": "", "upn": "max@example.test"}
+    )
+    with session_scope(app.ctx.sessions) as session:
+        assert session.get(Person, ACCOUNT).display_name == "Erika Anders"  # type: ignore[union-attr]
+    assert blank.status_code == 303
+
+    adopted = app.post(f"/admin/persons/{ACCOUNT}/adopt")
+
+    assert adopted.headers["location"] == "/admin/persons?notice=adopted"
+    with session_scope(app.ctx.sessions) as session:
+        person = session.get(Person, ACCOUNT)
+        assert person is not None
+        assert (person.display_name, person.email, person.department) == (
+            "Max Muster",
+            "max.muster@example.test",
+            "Brauerei",
+        )
+        assert "person_adopt_requested" in [a.action for a in session.scalars(select(AuditLog))]
+    assert "Entra ID nennt" not in app.get("/admin/persons").text
+
+
+def test_correcting_the_upn_replaces_data_taken_from_the_wrong_person(
+    entra_app: tuple[App, FakeDirectory],
+) -> None:
+    from app.integrations.persons import DirectoryUser
+
+    app, directory = entra_app
+    directory.users["moritz@example.test"] = DirectoryUser(
+        "Moritz Anders", "moritz@example.test", "Vertrieb", "Moritz", "Anders"
+    )
+    app.post(
+        "/admin/persons", {"account_id": ACCOUNT, "display_name": "", "upn": "moritz@example.test"}
+    )
+
+    # The admin opens the entry (prefilled with the wrong person) and corrects only the UPN.
+    app.post(
+        "/admin/persons",
+        {
+            "account_id": ACCOUNT,
+            "display_name": "Moritz Anders",
+            "given_name": "Moritz",
+            "surname": "Anders",
+            "email": "moritz@example.test",
+            "department": "Vertrieb",
+            "upn": "max@example.test",
+        },
+    )
+
+    with session_scope(app.ctx.sessions) as session:
+        person = session.get(Person, ACCOUNT)
+        assert person is not None
+        assert (person.display_name, person.email, person.department, person.surname) == (
+            "Max Muster",
+            "max.muster@example.test",
+            "Brauerei",
+            None,
+        )
+
+
+def test_saving_a_person_does_not_wait_for_a_running_import(
+    entra_app: tuple[App, FakeDirectory],
+) -> None:
+    app, _ = entra_app
+
+    async def scenario() -> bool:
+        import asyncio
+
+        ctx = app.ctx
+        async with ctx._directory_lock:  # a bulk run is in progress
+            return await asyncio.wait_for(ctx.reconcile_persons([ACCOUNT]), timeout=2) >= 0
+
+    app.post(
+        "/admin/persons",
+        {"account_id": ACCOUNT, "display_name": "Max Muster", "upn": "max@example.test"},
+    )
+
+    assert app.client.portal.call(scenario)  # type: ignore[union-attr]

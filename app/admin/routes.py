@@ -21,6 +21,7 @@ from app.logging_setup import log_event
 from app.services.audit import write_audit
 from app.services.pdf import local_pdf_path
 from app.services.people import (
+    directory_data_is_stale,
     parse_persons_csv,
     resolve_missing_persons,
     unknown_assignees,
@@ -209,26 +210,41 @@ async def save_person(
         raise HTTPException(422, "Die E-Mail-Adresse ist ungültig.")
     if upn and not is_valid_upn(upn):
         raise HTTPException(422, "Der UPN ist ungültig (erwartet: name@domain).")
+    info = PersonInfo(
+        account_id,
+        display_name,
+        email or None,
+        upn or None,
+        department or None,
+        "manual",
+        given_name.strip() or None,
+        surname.strip() or None,
+    )
     with session_scope(ctx.sessions) as session:
-        upsert_person(
-            session,
-            PersonInfo(
-                account_id,
-                display_name,
-                email or None,
-                upn or None,
-                department or None,
-                "manual",
-                given_name.strip() or None,
-                surname.strip() or None,
-            ),
-            ctx.clock,
-        )
+        refetch = directory_data_is_stale(session.get(Person, account_id), info)
+        upsert_person(session, info, ctx.clock)
         write_audit(session, ctx.clock, user.upn, "person_saved", account_id=account_id)
     if upn:
         # One lookup; a slow or failing directory delays the redirect, the entry is saved already.
-        await ctx.reconcile_persons([account_id])
+        # After a corrected UPN the data fetched for the old one is replaced, not kept.
+        await ctx.reconcile_persons([account_id], force=refetch)
     return RedirectResponse("/admin/persons?notice=saved", status_code=303)
+
+
+@router.post("/persons/{account_id}/adopt", include_in_schema=False)
+async def adopt_from_directory(request: Request, user: User, account_id: str) -> Response:
+    """Replace name, mail and department of one entry by what Entra ID says for its UPN."""
+    ctx = get_ctx(request)
+    if ctx.directory is None:
+        raise HTTPException(404, "Der Abgleich mit Entra ID ist nicht eingerichtet.")
+    with session_scope(ctx.sessions) as session:
+        person = session.get(Person, account_id)
+        if person is None or not person.upn:
+            raise HTTPException(404, "Für diese Person ist kein UPN hinterlegt.")
+        write_audit(session, ctx.clock, user.upn, "person_adopt_requested", account_id=account_id)
+    changed = await ctx.reconcile_persons([account_id], force=True)
+    notice = "adopted" if changed else "adopt_failed"
+    return RedirectResponse(f"/admin/persons?notice={notice}", status_code=303)
 
 
 @router.post("/persons/import", include_in_schema=False)
@@ -249,10 +265,20 @@ async def import_persons(request: Request, user: User, file: UploadFile) -> Resp
     with session_scope(ctx.sessions) as session:
         if errors:
             return _render_persons(request, session, errors=errors[:20])
+        stale: list[str] = []
         for info in people:
+            if directory_data_is_stale(session.get(Person, info.account_id), info):
+                stale.append(info.account_id)
             upsert_person(session, info, ctx.clock)
         write_audit(session, ctx.clock, user.upn, "persons_imported", count=len(people))
     if ctx.directory is not None:
         # Possibly hundreds of lookups: in the background, the page shows the result on reload.
-        ctx.spawn(ctx.reconcile_persons([p.account_id for p in people if p.upn]))
+        fresh = [p.account_id for p in people if p.upn and p.account_id not in stale]
+
+        async def complete() -> None:
+            await ctx.reconcile_persons(fresh)
+            if stale:  # UPN corrected: replace what was fetched for the old one
+                await ctx.reconcile_persons(stale, force=True)
+
+        ctx.spawn(complete())
     return RedirectResponse("/admin/persons?notice=imported", status_code=303)

@@ -10,7 +10,12 @@
   <a class="button" href="/admin">Zurück zum Admin</a>
 </div>
 
-{% set notices = {"saved": "Gespeichert.", "imported": "Die Datei wurde importiert."} %}
+{% set notices = {
+  "saved": "Gespeichert.",
+  "imported": "Die Datei wurde importiert.",
+  "adopted": "Die Daten wurden aus Entra ID übernommen.",
+  "adopt_failed": "Entra ID hat nichts Neues geliefert oder war nicht erreichbar. Es wurde nichts geändert.",
+} %}
 {% if notice in notices %}<p class="notice" role="status">{{ notices[notice] }}</p>{% endif %}
 {% if errors %}
 <div class="alert" role="alert">
@@ -69,7 +74,13 @@
       <tr>
         <td>
           {% if person.display_name %}<a href="/people/{{ person.account_id | urlencode }}">{{ person.display_name }}</a>{% else %}<span class="is-bad">Name fehlt</span>{% if person.upn %} (noch nicht aus Entra ID ergänzt){% endif %}{% endif %}
-          {% if person.display_name and person.directory_name and person.directory_name != person.display_name %}<small class="is-bad">Entra ID nennt für diesen UPN „{{ person.directory_name }}“. UPN prüfen; zum Übernehmen den Namen leeren und speichern.</small>{% endif %}
+          {% if person.display_name and person.directory_name and person.directory_name != person.display_name %}
+          <small class="is-bad">Entra ID nennt für diesen UPN „{{ person.directory_name }}“. Stimmt der UPN?</small>
+          <form method="post" action="/admin/persons/{{ person.account_id | urlencode }}/adopt">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="button button-small" type="submit">Name, Mail und Abteilung aus Entra ID übernehmen</button>
+          </form>
+          {% endif %}
           {% if person.upn and person.upn | lower in shared_upns %}<small class="is-bad">UPN mehrfach vergeben: {{ person.upn }}</small>{% endif %}
         </td>
         <td>{{ person.email or "–" }}</td>

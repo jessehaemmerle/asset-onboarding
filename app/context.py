@@ -103,13 +103,23 @@ class AppContext:
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
 
-    async def reconcile_persons(self, account_ids: Sequence[str] | None = None) -> int:
-        """Entra reconciliation, one run at a time (daily job, after saving, after an import)."""
+    async def reconcile_persons(
+        self, account_ids: Sequence[str] | None = None, *, force: bool = False
+    ) -> int:
+        """Entra reconciliation (daily job, after saving, after an import).
+
+        Bulk runs do not overlap. A single entry is looked up right away, so that saving a
+        person never waits for an import that is still being completed.
+        """
         if self.directory is None:
             return 0
+        if account_ids is not None and len(account_ids) <= 1:
+            return await enrich_from_directory(
+                self.sessions, self.directory, self.clock, account_ids, force=force
+            )
         async with self._directory_lock:
             return await enrich_from_directory(
-                self.sessions, self.directory, self.clock, account_ids
+                self.sessions, self.directory, self.clock, account_ids, force=force
             )
 
     async def aclose(self) -> None:

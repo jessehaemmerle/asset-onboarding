@@ -225,6 +225,12 @@ def test_csv_import_requires_the_header() -> None:
         ("Muster Max (Extern)", ("Muster", "Max")),
         ("Muster, Dr. Max", ("Max", "Muster")),
         ("Li Ma", ("Li", "Ma")),
+        ("Max Muster MSc", ("Max", "Muster")),
+        ("Max Muster BSc MSc", ("Max", "Muster")),
+        ("Mag.a Anna Huber", ("Anna", "Huber")),
+        ("Dr.in Anna Huber", ("Anna", "Huber")),
+        ("Mag. Huber, Anna", ("Anna", "Huber")),
+        ("Anna MA", ("Anna", "MA")),
         ("Dr.", ("", "Dr.")),
         ("  Jürgen   Österreicher ", ("Jürgen", "Österreicher")),
     ],
@@ -631,3 +637,52 @@ def test_csv_may_carry_given_name_and_surname() -> None:
     assert errors == []
     assert (rows[0].given_name, rows[0].surname) == ("Max", "van der Berg")
     assert (rows[1].given_name, rows[1].surname) == (None, None)
+
+
+async def test_forced_run_takes_everything_from_the_directory_but_only_on_success(
+    session_factory: SessionFactory, clock: FakeClock
+) -> None:
+    """The explicit "take over from Entra ID" action on the admin page."""
+    from app.integrations.persons import DirectoryUser
+    from app.services.people import enrich_from_directory
+
+    with session_scope(session_factory) as session:
+        upsert_person(
+            session,
+            PersonInfo(A1, "Moritz Anders", "moritz@example.test", "max@example.test", "Vertrieb"),
+            clock,
+        )
+    right = DirectoryUser("Max Muster", "max@example.test", "Brauerei", "Max", "Muster")
+
+    down = StubDirectory({}, fail={"max@example.test": 503})
+    assert await enrich_from_directory(session_factory, down, clock, [A1], force=True) == 0
+    assert people(session_factory)[A1].display_name == "Moritz Anders"  # nothing lost
+
+    directory = StubDirectory({"max@example.test": right})
+    assert await enrich_from_directory(session_factory, directory, clock, [A1], force=True) == 1
+
+    person = people(session_factory)[A1]
+    assert (person.display_name, person.email, person.department, person.surname) == (
+        "Max Muster",
+        "max@example.test",
+        "Brauerei",
+        "Muster",
+    )
+
+
+async def test_typed_name_equal_to_the_directory_is_completed_at_once(
+    session_factory: SessionFactory, clock: FakeClock
+) -> None:
+    from app.integrations.persons import DirectoryUser
+    from app.services.people import enrich_from_directory
+
+    with session_scope(session_factory) as session:
+        upsert_person(session, PersonInfo(A1, "Max Muster", upn="max@example.test"), clock)
+    directory = StubDirectory(
+        {"max@example.test": DirectoryUser("Max Muster", None, "Brauerei", "Max", "Muster")}
+    )
+
+    assert await enrich_from_directory(session_factory, directory, clock) == 1
+
+    person = people(session_factory)[A1]
+    assert (person.department, person.surname) == ("Brauerei", "Muster")

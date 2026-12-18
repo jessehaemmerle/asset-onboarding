@@ -84,32 +84,38 @@ _SURNAME_PARTICLES = frozenset(
 _TITLES = frozenset(
     {"dr", "ddr", "mag", "mmag", "prof", "univ", "priv", "doz", "pd", "di", "ddi", "ing"}
     | {"dipl", "dipl-ing", "dkfm", "bsc", "msc", "ba", "ma", "mba", "phd", "llm", "bakk"}
-    | {"beng", "meng", "bed", "med", "mas", "msc", "llb"}
+    | {"beng", "meng", "bed", "med", "mas", "llb", "maga", "drin", "profin", "dipl-inga"}
 )
 _BARE_TITLES = frozenset({"DI", "DDI", "Dr", "DDr", "Mag", "MMag", "Prof", "Ing"})  # without "."
+# Degrees after the name without a comma, in their usual spelling only ("Li Ma" is a name).
+_TRAILING_DEGREES = frozenset(
+    {"BSc", "MSc", "MBA", "PhD", "LLM", "LL.M.", "LLB", "MAS", "BEd", "MEd", "MA", "BA", "Bakk."}
+)
 
 
 def _is_title(word: str) -> bool:
     return word.strip(".,").lower().replace(".", "") in _TITLES
 
 
-def _without_leading_titles(words: list[str]) -> list[str]:
-    # A leading word only counts as a title with its dot ("Dr.", "Dipl.-Ing.") or in the usual
-    # spelling without one ("DI"): "Li Ma" must keep both words.
+def _without_titles(words: list[str]) -> list[str]:
+    # A leading word only counts as a title with its dot ("Dr.", "Mag.a", "Dipl.-Ing.") or in
+    # the usual spelling without one ("DI"): "Li Ma" must keep both words.
     while len(words) > 1 and (
-        (words[0].endswith(".") and _is_title(words[0])) or words[0] in _BARE_TITLES
+        ("." in words[0] and _is_title(words[0])) or words[0] in _BARE_TITLES
     ):
         words = words[1:]
+    while len(words) > 2 and words[-1] in _TRAILING_DEGREES:
+        words = words[:-1]
     return words
 
 
 def split_name(display_name: str) -> tuple[str, str]:
     """``(first names, last name)`` from a display name.
 
-    Accepts "Max Muster" and "Muster, Max"; ignores titles ("Dr.", ", MSc") and bracketed
-    additions ("(Extern)"). The last word is the surname, together with any particles directly
-    in front of it. A guess: where first and last name are known separately (Entra ID, CSV,
-    admin form), ``name_parts`` uses those instead.
+    Accepts "Max Muster" and "Muster, Max"; ignores titles ("Dr.", ", MSc", "Max Muster MSc")
+    and bracketed additions ("(Extern)"). The last word is the surname, together with any
+    particles directly in front of it. A guess: where first and last name are known separately
+    (Entra ID, CSV, admin form), ``name_parts`` uses those instead.
     """
     name = " ".join(re.sub(r"\([^)]*\)", " ", display_name).split())
     if "," in name:
@@ -118,8 +124,11 @@ def split_name(display_name: str) -> tuple[str, str]:
         if after and all(_is_title(word) for word in after):
             name = left.strip()  # "Max Muster, MSc": degrees, not "Nachname, Vorname"
         else:
-            return " ".join(_without_leading_titles(after)), left.strip()
-    words = _without_leading_titles(name.split(" "))
+            return (
+                " ".join(_without_titles(after)),
+                " ".join(_without_titles(left.split())),
+            )
+    words = _without_titles(name.split(" "))
     start = len(words) - 1
     while start > 0 and words[start - 1].lower() in _SURNAME_PARTICLES:
         start -= 1
@@ -302,8 +311,14 @@ async def enrich_from_directory(
     directory: Directory,
     clock: Clock,
     account_ids: Sequence[str] | None = None,
+    *,
+    force: bool = False,
 ) -> int:
     """Complete mapped persons (account id <-> UPN) from Entra ID. Returns how many changed.
+
+    ``force`` is the explicit "take over from Entra ID": name, name parts, mail and department
+    are replaced by what the directory returns, whatever was typed before. Like every run it
+    changes nothing unless the lookup succeeds.
 
     The directory supplies the name only while the entry has none, or still carries the name
     the directory supplied earlier (so a rename in Entra ID follows). A name typed in by the IT
@@ -345,13 +360,16 @@ async def enrich_from_directory(
                 continue  # removed or re-mapped while the directory was answering
             before = _profile(person)
             current = (person.display_name or "").strip()
-            if not current or current == person.directory_name:
+            known_from_directory = current in (person.directory_name, user.display_name)
+            if force or not current or known_from_directory:
                 person.display_name = user.display_name or person.display_name
                 # Parts and name always from the same source: none is better than stale ones.
                 person.given_name, person.surname = (
                     (user.given_name, user.surname) if user.surname else (None, None)
                 )
-                person.email = person.email or user.email
+                person.email = (
+                    (user.email or person.email) if force else (person.email or user.email)
+                )
                 person.department = user.department or person.department
             person.directory_name = user.display_name
             if _profile(person) != before:
@@ -363,3 +381,16 @@ async def enrich_from_directory(
     if updated:
         log_event(log, "person.directory_updated", count=updated)
     return updated
+
+
+def directory_data_is_stale(previous: Person | None, info: PersonInfo) -> bool:
+    """The UPN of an existing entry was corrected and no new name was typed along with it.
+
+    What the entry holds was then most likely fetched for the old UPN, i.e. for another person,
+    and has to be fetched again for the new one.
+    """
+    old_upn = (previous.upn or "").strip() if previous else ""
+    new_upn = (info.upn or "").strip()
+    if previous is None or not old_upn or not new_upn or old_upn == new_upn:
+        return False
+    return info.display_name.strip() in ("", (previous.display_name or "").strip())
