@@ -502,7 +502,7 @@ def done_page(request: Request, user: User, protocol_id: int) -> Response:
         if protocol is None or protocol.status == Status.DRAFT:
             raise HTTPException(404, "Dieses Protokoll gibt es nicht.")
         return ctx.render(
-            request, "done.html", step=5, protocol=protocol, progress=_progress(protocol)
+            request, "done.html", step=6, protocol=protocol, progress=_progress(protocol)
         )
 
 

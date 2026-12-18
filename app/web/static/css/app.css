@@ -69,11 +69,11 @@ h2 { font: 600 1.2rem/1.2 var(--display); margin: 1.75rem 0 0.6rem; }
 /* -- frame ------------------------------------------------------------------------------- */
 .dev-banner { background: var(--amber-wash); color: var(--amber); text-align: center; font-weight: 600;
               font-size: 0.83rem; padding: 0.2rem 1rem; }
-.topbar { display: flex; align-items: center; gap: 1.5rem; padding: 0 1.25rem; min-height: 3.5rem;
+.topbar { display: flex; align-items: center; gap: 1rem; padding: 0 1.25rem; min-height: 3.5rem;
           background: var(--green-deep); color: #fff; }
 .brand { font: 700 1.3rem var(--display); color: #fff; text-decoration: none; padding: 0.75rem 0; }
 .steps { display: flex; flex: 1; gap: 0; counter-reset: step; font: 600 0.95rem var(--display); overflow-x: auto; }
-.steps li { counter-increment: step; display: flex; align-items: center; gap: 0.45rem; padding: 0.9rem 0.9rem;
+.steps li { counter-increment: step; display: flex; align-items: center; gap: 0.4rem; padding: 0.9rem 0.65rem;
             color: #b9cdc5; white-space: nowrap; border-bottom: 4px solid transparent; }
 .steps li::before { content: counter(step); display: grid; place-items: center; width: 1.5rem; height: 1.5rem;
                     border-radius: 50%; border: 1.5px solid currentColor; font-size: 0.8rem; }
@@ -82,7 +82,7 @@ h2 { font: 600 1.2rem/1.2 var(--display); margin: 1.75rem 0 0.6rem; }
 .steps li.is-current { color: #fff; border-bottom-color: #fff; }
 .account { display: flex; align-items: center; gap: 1rem; margin-left: auto; font-size: 0.9rem; white-space: nowrap; }
 .account a { color: #fff; }
-.account-name { color: #b9cdc5; }
+.account-name { color: #b9cdc5; max-width: 11rem; overflow: hidden; text-overflow: ellipsis; }
 .link-button { background: none; border: 0; color: #fff; font: inherit; text-decoration: underline;
                text-underline-offset: 0.15em; padding: 0.75rem 0; cursor: pointer; }
 
@@ -165,6 +165,9 @@ div.asset-pick { grid-template-columns: 6.5rem 1fr auto; }
 .asset-note { min-height: 2.5rem; font-size: 0.9rem; margin-top: 0.4rem; }
 .asset-detail .asset-note { margin-top: 0; }
 .asset [data-add-asset] { margin-top: 0.4rem; }
+/* Details only for what is ticked (browsers without :has() simply show everything). */
+.asset:has(input[data-pick]:not(:checked)) > .asset-note,
+.asset:has(input[data-pick]:not(:checked)) > .asset-detail { display: none; }
 .asset-search { margin-top: 1rem; }
 .asset-search label { font-weight: 600; font-size: 0.9rem; }
 .asset-search-row { display: flex; gap: 0.5rem; margin-top: 0.25rem; }
@@ -254,10 +257,15 @@ body.signing { background: var(--paper); }
 .login h1 { font-size: 3rem; }
 .login .button { margin: 1.5rem 0 0.5rem; }
 
-@media (max-width: 48rem) {
-  .columns, .tiles { grid-template-columns: 1fr; }
-  .steps li:not(.is-current) { display: none; }
+@media (max-width: 68rem) {
   .account-name { display: none; }
+}
+@media (max-width: 58rem) {
+  .columns { grid-template-columns: 1fr; }
+  .steps li:not(.is-current) { display: none; }
+}
+@media (max-width: 40rem) {
+  .tiles { grid-template-columns: 1fr; }
   .asset-pick { grid-template-columns: auto 1fr; row-gap: 0.1rem; }
   div.asset-pick { grid-template-columns: 1fr; }
   .asset-pick .asset-name, .asset-pick .asset-serial { grid-column: 2; }

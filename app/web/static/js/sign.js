@@ -32,6 +32,8 @@
       errorBox.scrollIntoView({ block: "center" });
     }
 
+    pad.addEventListener("beginStroke", function () { errorBox.hidden = true; });
+
     document.getElementById("signature-clear").addEventListener("click", function () {
       pad.clear();
       errorBox.hidden = true;

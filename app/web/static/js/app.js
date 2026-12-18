@@ -79,6 +79,7 @@
   // No double submits on slow connections.
   document.addEventListener("submit", function (event) {
     var form = event.target;
+    if (event.defaultPrevented) return; // e.g. the signature check stopped this attempt
     if (form.dataset.submitted) { event.preventDefault(); return; }
     if (form.hasAttribute("hx-post")) return;
     form.dataset.submitted = "1";
