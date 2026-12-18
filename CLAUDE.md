@@ -12,7 +12,7 @@ Die vollständige Spezifikation steht in `SPEC.md`. Lies sie vor jeder größere
 2. **Rate-Limit 1 Request / 4 s pro API-Key.** Alle AssetIT-Aufrufe laufen über den zentralen Limiter in `app/integrations/assetit.py`. Keine parallelen Requests, keine Umgehung.
 3. **Keine Secrets im Code oder Repo.** Alles über `app/settings.py` (pydantic-settings) und `.env`. `.env.example` mit Platzhaltern pflegen.
 4. **Keine Unterschriften, Tokens oder personenbezogenen Daten in Logs.** IDs und Protokollnummern sind ok.
-5. **Least Privilege bei Graph:** nur `Sites.Selected` und `Mail.Send` (per RBAC for Applications eingeschränkt). Keine weiteren Berechtigungen vorschlagen, ohne nachzufragen.
+5. **Least Privilege bei Graph:** nur `Sites.Selected` und `Mail.Send` (per RBAC for Applications eingeschränkt) sowie, am 2026-12-18 freigegeben, `User.Read.All` ausschließlich lesend für den Personenabgleich (`persons.entra_enrichment`). Keine weiteren Berechtigungen vorschlagen, ohne nachzufragen.
 6. Nur **ein** App-Worker (APScheduler läuft im Prozess). Nicht auf mehrere Gunicorn-Worker umstellen.
 7. Keine externen CDNs: JS/CSS (signature_pad, HTMX) liegen unter `app/web/static/vendor/`.
 8. Statusübergänge von Protokollen nur über `services/protocols.py`. Upload und Mail müssen idempotent sein.

@@ -1,6 +1,7 @@
 """Microsoft Graph, app-only: SharePoint upload (``Sites.Selected``), ``sendMail`` (``Mail.Send``).
 
-Nothing here needs, or should be given, broader permissions (CLAUDE.md rule 5).
+Plus, if the Entra reconciliation is switched on, a read-only user lookup (``User.Read.All`` or
+``User.ReadBasic.All``). Nothing here needs, or should be given, more than that (CLAUDE.md rule 5).
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from urllib.parse import quote
 import httpx
 
 from app.integrations.mail import MailError, MailMessage
+from app.integrations.persons import DirectoryUser, PersonLookupError
 from app.logging_setup import log_event
 
 log = logging.getLogger(__name__)
@@ -185,6 +187,25 @@ class GraphClient:
             raise GraphError("upload", response.status_code, "no_web_url")
         return web_url
 
+    async def get_user(self, upn: str, select: list[str]) -> dict[str, Any] | None:
+        """``GET /users/{upn}`` with the given properties; ``None`` if there is no such user."""
+        response = await self._send(
+            "get user",
+            "GET",
+            f"/users/{quote(upn, safe='@')}",
+            params={"$select": ",".join(select)},
+            headers=await self._headers(),
+        )
+        if response.status_code == 404:
+            return None
+        if response.status_code != 200:
+            raise GraphError("get user", response.status_code, _error_code(response))
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise GraphError("get user", response.status_code, "invalid_json") from exc
+        return data if isinstance(data, dict) else None
+
     async def send_mail(self, sender: str, message: MailMessage) -> None:
         def recipients(addresses: tuple[str, ...]) -> list[dict[str, Any]]:
             return [{"emailAddress": {"address": address}} for address in addresses]
@@ -216,6 +237,40 @@ class GraphClient:
         )
         if response.status_code != 202:
             raise GraphError("sendMail", response.status_code, _error_code(response))
+
+
+class EntraDirectory:
+    """Name, mail and department for a UPN (SPEC §6.2, variant B).
+
+    Needs one more application permission, approved by the owner on 2026-12-18:
+    ``User.Read.All`` for name, mail and department, or ``User.ReadBasic.All`` without the
+    department (``include_department=False``). Read-only, one user per request.
+    """
+
+    def __init__(self, graph: GraphClient, *, include_department: bool) -> None:
+        self._graph = graph
+        self._select = ["displayName", "mail", "userPrincipalName"]
+        if include_department:
+            self._select.append("department")
+
+    async def lookup(self, upn: str) -> DirectoryUser | None:
+        try:
+            data = await self._graph.get_user(upn, self._select)
+        except GraphError as exc:
+            raise PersonLookupError(
+                f"directory lookup failed with HTTP {exc.status_code}"
+                if exc.status_code
+                else "directory lookup failed",
+                exc.status_code,
+            ) from exc
+        if data is None:
+            return None
+
+        def text(key: str) -> str | None:
+            value = data.get(key)
+            return value.strip() if isinstance(value, str) and value.strip() else None
+
+        return DirectoryUser(text("displayName"), text("mail"), text("department"))
 
 
 class GraphMailTransport:

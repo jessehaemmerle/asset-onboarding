@@ -138,3 +138,69 @@ async def test_send_mail_failure_becomes_mail_error(graph: GraphClient) -> None:
 
     assert excinfo.value.status_code == 403
     assert "secret" not in str(excinfo.value)
+
+
+# -- directory lookup (Entra reconciliation, SPEC §6.2 variant B) --------------------------------
+
+
+@respx.mock
+async def test_directory_lookup_reads_name_mail_and_department(graph: GraphClient) -> None:
+    from app.integrations.graph import EntraDirectory
+    from app.integrations.persons import DirectoryUser
+
+    route = respx.get(f"{GRAPH}/users/max.muster%23EXT%23@example.test").respond(
+        json={
+            "displayName": "Max Muster",
+            "mail": "max.muster@example.test",
+            "userPrincipalName": "max.muster#EXT#@example.test",
+            "department": "Brauerei",
+            "jobTitle": "ignored",
+        }
+    )
+
+    user = await EntraDirectory(graph, include_department=True).lookup(
+        "max.muster#EXT#@example.test"
+    )
+
+    assert user == DirectoryUser("Max Muster", "max.muster@example.test", "Brauerei")
+    request = route.calls.last.request
+    assert request.url.params["$select"] == "displayName,mail,userPrincipalName,department"
+    assert request.headers["authorization"] == "Bearer graph-token"
+    assert request.method == "GET"
+
+
+@respx.mock
+async def test_basic_mode_does_not_ask_for_the_department(graph: GraphClient) -> None:
+    from app.integrations.graph import EntraDirectory
+
+    route = respx.get(f"{GRAPH}/users/max@example.test").respond(
+        json={"displayName": "Max Muster", "mail": None, "userPrincipalName": "max@example.test"}
+    )
+
+    user = await EntraDirectory(graph, include_department=False).lookup("max@example.test")
+
+    assert user is not None
+    assert (user.email, user.department) == (None, None)
+    assert route.calls.last.request.url.params["$select"] == "displayName,mail,userPrincipalName"
+
+
+@respx.mock
+async def test_directory_lookup_distinguishes_unknown_user_from_missing_permission(
+    graph: GraphClient,
+) -> None:
+    from app.integrations.graph import EntraDirectory
+    from app.integrations.persons import PersonLookupError
+
+    respx.get(f"{GRAPH}/users/weg@example.test").respond(
+        404, json={"error": {"code": "Request_ResourceNotFound"}}
+    )
+    respx.get(f"{GRAPH}/users/max@example.test").respond(
+        403, json={"error": {"code": "Authorization_RequestDenied", "message": "tenant details"}}
+    )
+    directory = EntraDirectory(graph, include_department=True)
+
+    assert await directory.lookup("weg@example.test") is None
+    with pytest.raises(PersonLookupError) as excinfo:
+        await directory.lookup("max@example.test")
+    assert excinfo.value.status_code == 403
+    assert "tenant" not in str(excinfo.value)

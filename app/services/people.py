@@ -6,6 +6,7 @@ import csv
 import io
 import logging
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from sqlalchemy import func, or_, select
@@ -14,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.clock import Clock
 from app.db.models import AssetCache, Person
 from app.db.session import SessionFactory, session_scope
-from app.integrations.persons import PersonInfo, PersonLookupError, PersonResolver
+from app.integrations.persons import Directory, PersonInfo, PersonLookupError, PersonResolver
 from app.logging_setup import log_event
 
 log = logging.getLogger(__name__)
@@ -53,8 +54,13 @@ def split_name(display_name: str) -> tuple[str, str]:
     return first, last
 
 
-def parse_persons_csv(text: str) -> tuple[list[PersonInfo], list[str]]:
-    """Returns ``(people, errors)``. Nothing is imported unless ``errors`` is empty."""
+def parse_persons_csv(
+    text: str, allow_missing_name: bool = False
+) -> tuple[list[PersonInfo], list[str]]:
+    """Returns ``(people, errors)``. Nothing is imported unless ``errors`` is empty.
+
+    With ``allow_missing_name`` (the directory is connected) a row needs a name *or* a UPN.
+    """
     text = text.lstrip("\ufeff")
     first_line = text.split("\n", 1)[0]
     delimiter = ";" if first_line.count(";") > first_line.count(",") else ","
@@ -76,8 +82,9 @@ def parse_persons_csv(text: str) -> tuple[list[PersonInfo], list[str]]:
         row = {(k or "").strip().lower(): (v or "").strip() for k, v in raw.items()}
         if not row.get("account_id"):
             errors.append(f"Zeile {line}: account_id fehlt")
-        elif not row.get("display_name"):
-            errors.append(f"Zeile {line}: display_name fehlt")
+        elif not row.get("display_name") and not (allow_missing_name and row.get("upn")):
+            missing = "display_name oder upn" if allow_missing_name else "display_name"
+            errors.append(f"Zeile {line}: {missing} fehlt")
         elif row.get("email") and not _EMAIL.match(row["email"]):
             errors.append(f"Zeile {line}: E-Mail-Adresse ist ungültig")
         elif too_long := [c for c, limit in CSV_LIMITS.items() if len(row.get(c, "")) > limit]:
@@ -86,7 +93,7 @@ def parse_persons_csv(text: str) -> tuple[list[PersonInfo], list[str]]:
             people.append(
                 PersonInfo(
                     row["account_id"],
-                    row["display_name"],
+                    row.get("display_name", ""),
                     row.get("email") or None,
                     row.get("upn") or None,
                     row.get("department") or None,
@@ -133,7 +140,12 @@ def search_people(session: Session, query: str, limit: int = 20) -> list[PersonH
         )
     hits = [
         PersonHit(
-            p.account_id, p.display_name, p.email, p.department, counts.get(p.account_id, 0), True
+            p.account_id,
+            p.display_name,
+            p.email,
+            p.department,
+            counts.get(p.account_id, 0),
+            bool(p.display_name.strip()),  # an entry without a name cannot be used yet
         )
         for p in session.scalars(people)
     ]
@@ -179,3 +191,49 @@ async def resolve_missing_persons(
     if created:
         log_event(log, "person.resolved", count=created)
     return created
+
+
+async def enrich_from_directory(
+    session_factory: SessionFactory,
+    directory: Directory,
+    clock: Clock,
+    account_ids: Sequence[str] | None = None,
+) -> int:
+    """Complete mapped persons (account id <-> UPN) from Entra ID. Returns how many changed.
+
+    The directory is the source for the name and, if it returns one, the department. An e-mail
+    address is only filled in when none is maintained.
+    """
+    with session_scope(session_factory) as session:
+        query = select(Person.account_id, Person.upn).where(
+            Person.upn.is_not(None), Person.upn != ""
+        )
+        if account_ids is not None:
+            query = query.where(Person.account_id.in_(list(account_ids)))
+        mapped = [(account_id, upn) for account_id, upn in session.execute(query) if upn]
+
+    updated = 0
+    for account_id, upn in mapped:
+        try:
+            user = await directory.lookup(upn)
+        except PersonLookupError as exc:
+            log_event(log, "person.directory_failed", logging.WARNING, status=exc.status_code)
+            if exc.status_code in (401, 403):
+                break  # permission or credentials are missing: every further call fails the same
+            continue
+        if user is None:
+            continue
+        with session_scope(session_factory) as session:
+            person = session.get(Person, account_id)
+            if person is None:
+                continue
+            before = (person.display_name, person.email, person.department)
+            person.display_name = user.display_name or person.display_name
+            person.email = person.email or user.email
+            person.department = user.department or person.department
+            if (person.display_name, person.email, person.department) != before:
+                person.updated_at = clock.now()
+                updated += 1
+    if updated:
+        log_event(log, "person.directory_updated", count=updated)
+    return updated

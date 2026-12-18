@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+import asyncio
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -21,13 +22,19 @@ from app.db.session import SessionFactory, create_db_engine, create_session_fact
 from app.integrations.assetit import AssetITClient, RateLimiter
 from app.integrations.graph import (
     GRAPH_BASE_URL,
+    EntraDirectory,
     GraphClient,
     GraphMailTransport,
     MsalTokenProvider,
     SharePointUploader,
 )
 from app.integrations.mail import ConsoleMailTransport, MailTransport
-from app.integrations.persons import JiraPersonResolver, MappingPersonResolver, PersonResolver
+from app.integrations.persons import (
+    Directory,
+    JiraPersonResolver,
+    MappingPersonResolver,
+    PersonResolver,
+)
 from app.integrations.smtp import SmtpMailTransport
 from app.services.audit import write_audit
 from app.services.outbox import DryRunUploader, Outbox, Uploader
@@ -53,7 +60,9 @@ class AppContext:
     pin_hash: str
     sync: SyncService | None = None
     oauth: OAuth | None = None
+    directory: Directory | None = None  # Entra reconciliation, if switched on
     closers: list[Callable[[], Awaitable[None]]] = field(default_factory=list)
+    _tasks: set[asyncio.Task[object]] = field(default_factory=set)
 
     def render(
         self, request: Request, name: str, status_code: int = 200, **context: Any
@@ -76,7 +85,18 @@ class AppContext:
         with session_scope(self.sessions) as session:
             write_audit(session, self.clock, actor, action, protocol_id, **details)
 
+    def spawn(self, work: Coroutine[Any, Any, object]) -> None:
+        """Run something in the background and keep it alive until it is done."""
+        task = asyncio.get_running_loop().create_task(work)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def wait_background(self) -> None:
+        while self._tasks:
+            await asyncio.gather(*self._tasks, return_exceptions=True)
+
     async def aclose(self) -> None:
+        await self.wait_background()
         await self.outbox.wait_idle()  # let an upload or mail in flight finish
         for closer in self.closers:
             await closer()
@@ -115,6 +135,7 @@ def build_context(
     mailer: MailTransport | None = None,
     sync: SyncService | None = None,
     resolver: PersonResolver | None = None,
+    directory: Directory | None = None,
 ) -> AppContext:
     """Wire the application. The keyword arguments let tests replace the outside world."""
     clock = clock or SystemClock()
@@ -186,6 +207,15 @@ def build_context(
         else:
             mailer = ConsoleMailTransport()
 
+    mode = config.persons.entra_enrichment
+    if (
+        directory is None
+        and mode != "off"
+        and settings.graph_tenant_id
+        and settings.graph_client_id
+    ):
+        directory = EntraDirectory(graph_client(), include_department=mode == "full")
+
     outbox = Outbox(
         sessions,
         uploader=uploader,
@@ -216,5 +246,6 @@ def build_context(
         pin_hash=pin_hash,
         sync=sync,
         oauth=build_oauth(settings),
+        directory=directory,
         closers=closers,
     )

@@ -5,7 +5,7 @@
 <div class="page-head">
   <div>
     <h1>Personen</h1>
-    <p class="lead">AssetIT kennt nur die Atlassian-Konto-ID. Name und E-Mail kommen {{ "aus Jira und von hier" if resolver == "jira" else "von hier" }}.</p>
+    <p class="lead">AssetIT kennt nur die Atlassian-Konto-ID. Name und E-Mail kommen {{ "aus Jira und von hier" if resolver == "jira" else "von hier" }}.{% if entra != "off" %} Ist ein UPN hinterlegt, ergänzt Entra ID täglich Name{{ ", Mail und Abteilung" if entra == "full" else " und Mail" }}.{% endif %}</p>
   </div>
   <a class="button" href="/admin">Zurück zum Admin</a>
 </div>
@@ -24,7 +24,7 @@
   <form class="person-form" method="post" action="/admin/persons">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>Konto-ID (Atlassian)<input type="text" name="account_id" required maxlength="128" value="{{ edit.account_id if edit else '' }}"></label>
-    <label>Name (Vorname Nachname)<input type="text" name="display_name" required maxlength="200" value="{{ edit.display_name if edit else '' }}"></label>
+    <label>Name (Vorname Nachname){{ ", leer lassen bei UPN" if entra != "off" else "" }}<input type="text" name="display_name" {{ "" if entra != "off" else "required" }} maxlength="200" value="{{ edit.display_name if edit else '' }}"></label>
     <label>E-Mail<input type="email" name="email" maxlength="320" value="{{ (edit.email or '') if edit else '' }}"></label>
     <label>UPN<input type="text" name="upn" maxlength="320" value="{{ (edit.upn or '') if edit else '' }}"></label>
     <label>Abteilung<input type="text" name="department" maxlength="200" value="{{ (edit.department or '') if edit else '' }}"></label>
@@ -48,7 +48,7 @@
 
 <section>
   <h2>CSV-Import</h2>
-  <p class="hint">UTF-8, Trennzeichen Komma oder Strichpunkt, Kopfzeile: account_id;display_name;email;upn;department. Bei einem Fehler wird nichts importiert.</p>
+  <p class="hint">UTF-8, Trennzeichen Komma oder Strichpunkt, Kopfzeile: account_id;display_name;email;upn;department. Bei einem Fehler wird nichts importiert.{% if entra != "off" %} Mit UPN darf der Name leer bleiben; er wird nach dem Import aus Entra ID ergänzt (Seite danach neu laden).{% endif %}</p>
   <form class="filters" method="post" action="/admin/persons/import" enctype="multipart/form-data">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>Datei<input type="file" name="file" accept=".csv,text/csv" required></label>
@@ -64,7 +64,7 @@
     <tbody>
       {% for person in persons %}
       <tr>
-        <td><a href="/people/{{ person.account_id | urlencode }}">{{ person.display_name }}</a></td>
+        <td>{% if person.display_name %}<a href="/people/{{ person.account_id | urlencode }}">{{ person.display_name }}</a>{% else %}<span class="is-bad">Name fehlt</span>{% if person.upn %} ({{ person.upn }} in Entra ID nicht gefunden){% endif %}{% endif %}</td>
         <td>{{ person.email or "–" }}</td>
         <td>{{ person.department or "–" }}</td>
         <td>{{ {"manual": "manuell", "csv": "CSV", "jira": "Jira"}.get(person.source, person.source) }}</td>

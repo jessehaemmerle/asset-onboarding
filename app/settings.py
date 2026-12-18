@@ -213,6 +213,13 @@ class SharePointConfig(_Model):
     base_folder: str = "Geraeteuebergabe"
 
 
+class PersonsConfig(_Model):
+    # Entra ID reconciliation for mapped UPNs (SPEC §6.2 B). Needs a Graph application
+    # permission beyond Sites.Selected / Mail.Send:
+    #   basic -> User.ReadBasic.All (name, mail)   full -> User.Read.All (plus department)
+    entra_enrichment: Literal["off", "basic", "full"] = "off"
+
+
 class BrandingConfig(_Model):
     logo_path: str | None = None  # relative to the config directory, PNG or SVG
 
@@ -227,6 +234,7 @@ class AppConfig(_Model):
     alert_recipients: list[str] = Field(default_factory=list)
     checkin_reminder_enabled: bool = True  # SPEC §13.3, open
     accessories: list[str] = Field(default_factory=list)
+    persons: PersonsConfig = PersonsConfig()
     sharepoint: SharePointConfig = SharePointConfig()
     sync: SyncConfig = SyncConfig()
     outbox: OutboxConfig = OutboxConfig()

@@ -21,6 +21,7 @@ from app.logging_setup import log_event
 from app.services.audit import write_audit
 from app.services.pdf import local_pdf_path
 from app.services.people import (
+    enrich_from_directory,
     parse_persons_csv,
     resolve_missing_persons,
     unknown_assignees,
@@ -145,6 +146,7 @@ def _render_persons(
         errors=errors or [],
         notice=request.query_params.get("notice", ""),
         resolver=ctx.settings.person_resolver,
+        entra=ctx.config.persons.entra_enrichment if ctx.directory is not None else "off",
         # Unknown account: prefill just the id so that the name can be added.
         edit=person
         or (
@@ -163,19 +165,31 @@ def persons_page(request: Request, user: User, edit: str = "") -> Response:
 
 
 @router.post("/persons", include_in_schema=False)
-def save_person(
+async def save_person(
     request: Request,
     user: User,
     account_id: Annotated[str, Form(max_length=128)],
-    display_name: Annotated[str, Form(max_length=200)],
+    display_name: Annotated[str, Form(max_length=200)] = "",
     email: Annotated[str, Form(max_length=320)] = "",
     upn: Annotated[str, Form(max_length=320)] = "",
     department: Annotated[str, Form(max_length=200)] = "",
 ) -> Response:
     ctx = get_ctx(request)
-    account_id, display_name, email = account_id.strip(), display_name.strip(), email.strip()
-    if not account_id or not display_name:
-        raise HTTPException(422, "Account-ID und Name sind erforderlich.")
+    account_id, display_name, email, upn = (
+        account_id.strip(),
+        display_name.strip(),
+        email.strip(),
+        upn.strip(),
+    )
+    # With Entra connected, the UPN is enough: name and department come from the directory.
+    from_directory = ctx.directory is not None and bool(upn)
+    if not account_id or not (display_name or from_directory):
+        message = (
+            "Konto-ID und Name (oder UPN) sind erforderlich."
+            if ctx.directory is not None
+            else "Konto-ID und Name sind erforderlich."
+        )
+        raise HTTPException(422, message)
     if email and not _EMAIL.match(email):
         raise HTTPException(422, "Die E-Mail-Adresse ist ungültig.")
     with session_scope(ctx.sessions) as session:
@@ -187,6 +201,8 @@ def save_person(
             ctx.clock,
         )
         write_audit(session, ctx.clock, user.upn, "person_saved", account_id=account_id)
+    if ctx.directory is not None and upn:
+        await enrich_from_directory(ctx.sessions, ctx.directory, ctx.clock, [account_id])
     return RedirectResponse("/admin/persons?notice=saved", status_code=303)
 
 
@@ -200,7 +216,9 @@ async def import_persons(request: Request, user: User, file: UploadFile) -> Resp
         errors = ["Die Datei ist zu groß (maximal 1 MB)."]
     else:
         try:
-            people, errors = parse_persons_csv(raw.decode("utf-8-sig"))
+            people, errors = parse_persons_csv(
+                raw.decode("utf-8-sig"), allow_missing_name=ctx.directory is not None
+            )
         except UnicodeDecodeError:
             errors = ["Die Datei ist nicht UTF-8-kodiert."]
     with session_scope(ctx.sessions) as session:
@@ -209,4 +227,11 @@ async def import_persons(request: Request, user: User, file: UploadFile) -> Resp
         for info in people:
             upsert_person(session, info, ctx.clock)
         write_audit(session, ctx.clock, user.upn, "persons_imported", count=len(people))
+    if ctx.directory is not None:
+        # Possibly hundreds of lookups: in the background, the page shows the result on reload.
+        ctx.spawn(
+            enrich_from_directory(
+                ctx.sessions, ctx.directory, ctx.clock, [p.account_id for p in people if p.upn]
+            )
+        )
     return RedirectResponse("/admin/persons?notice=imported", status_code=303)

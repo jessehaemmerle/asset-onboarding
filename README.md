@@ -114,9 +114,9 @@ Der Login braucht nur `openid profile email`, also **keine Graph-Berechtigung**.
 
 Eine zweite App-Registrierung (oder dieselbe) für den App-Only-Zugriff:
 
-1. *API-Berechtigungen > Microsoft Graph > Anwendungsberechtigungen*: nur **`Sites.Selected`**
-   (und `Mail.Send`, falls Mail über Graph läuft). Administratorzustimmung erteilen.
-   **Kein** `Sites.ReadWrite.All`.
+1. *API-Berechtigungen > Microsoft Graph > Anwendungsberechtigungen*: **`Sites.Selected`**,
+   `Mail.Send` (falls Mail über Graph läuft) und `User.Read.All` (für den Personenabgleich,
+   siehe Abschnitt 6). Administratorzustimmung erteilen. **Kein** `Sites.ReadWrite.All`.
 2. Zertifikat hochladen (bevorzugt) oder Client Secret anlegen. Das PEM mit privatem Schlüssel
    als Docker Secret bereitstellen: `GRAPH_CLIENT_CERT_PATH`, `GRAPH_CLIENT_CERT_THUMBPRINT`.
 3. Schreibrecht **nur auf die eine Site** vergeben, z. B. im Graph Explorer als Site-Besitzer
@@ -181,6 +181,23 @@ AssetIT liefert als Zuweisung nur die Atlassian-Konto-ID. Standard ist die Mappi
 importieren (`account_id;display_name;email;upn;department`, UTF-8). Konten mit Geräten, aber
 ohne Namen, listet die Seite auf. Mit `PERSON_RESOLVER=jira` fragt die App neue Konten bei Jira
 ab (`JIRA_*`); manuell gepflegte Einträge werden dabei nie überschrieben.
+
+**Abgleich mit Entra ID** (`persons.entra_enrichment` in `config/app.yaml`): Ist bei einer Person
+ein UPN hinterlegt, holt die App Name, Mail und Abteilung per `GET /users/{upn}` aus Entra ID,
+sofort beim Speichern, nach einem CSV-Import und danach einmal täglich. Es genügt dann, Konto-ID
+und UPN zu pflegen (`account_id;display_name;upn` mit leerem Namen).
+
+| Wert | Liefert | Graph-Anwendungsberechtigung |
+|---|---|---|
+| `full` (eingestellt) | Name, Mail, Abteilung | `User.Read.All` |
+| `basic` | Name, Mail | `User.ReadBasic.All` |
+| `off` | nichts | keine |
+
+Entra ID ist dabei die Quelle für den Namen und, falls geliefert, die Abteilung; eine von Hand
+gepflegte E-Mail-Adresse bleibt stehen. `User.Read.All` erlaubt der App, die Profile **aller**
+Benutzer des Mandanten zu lesen; die App fragt nur die hinterlegten UPNs ab. Fehlt die
+Berechtigung, bricht der Abgleich nach dem ersten Fehler ab (Log-Event
+`person.directory_failed`) und alles andere läuft weiter.
 
 ## Deployment
 
@@ -275,8 +292,8 @@ Dateien (HTMX, signature_pad, Fonts) liegen lokal, siehe `app/web/static/vendor/
   IT-PIN (scrypt-Hash, Sperre nach fünf Fehlversuchen).
 - Anfragen sind auf 6 MB begrenzt (auch ohne `Content-Length`); der Host-Header muss zu
   `APP_BASE_URL` passen.
-- Least Privilege: AssetIT nur lesend, Graph mit `Sites.Selected` (eine Site) und `Mail.Send`
-  (eine Mailbox).
+- Least Privilege: AssetIT nur lesend, Graph mit `Sites.Selected` (eine Site), `Mail.Send`
+  (eine Mailbox) und `User.Read.All` nur lesend für den Personenabgleich.
 - Datenminimierung: Unterschrift nur im PDF, lokale PDFs befristet, keine Personendaten in Logs.
 - Einmal je Protokoll kann eine Mail doppelt ankommen: wenn der Prozess genau zwischen Versand
   und Vermerk in der Datenbank abstürzt (weder SMTP noch Graph kennen einen Idempotenzschlüssel).
@@ -290,7 +307,7 @@ Aus `SPEC.md` §13. Nichts davon ist geraten; alles liegt hinter Konfiguration.
 | # | Punkt | Stand im Code |
 |---|---|---|
 | 1 | Zubehör aus AssetIT | nicht synchronisiert; manuelle Checkliste (`accessories` in `app.yaml`) |
-| 2 | Liefert Jira die E-Mail? | Vorgabe Mapping-Tabelle; Jira hinter `PERSON_RESOLVER=jira` |
+| 2 | Liefert Jira die E-Mail? | Vorgabe Mapping-Tabelle mit Entra-Abgleich über den UPN; Jira hinter `PERSON_RESOLVER=jira` |
 | 3 | Reihenfolge Check-out/Check-in | Hinweise am Tablet und Mail-Liste; abschaltbar mit `checkin_reminder_enabled` |
 | 4 | Absender-Mailbox | `MAIL_TRANSPORT=graph` oder `smtp`, kein Vorgabewert in Produktion |
 | 5 | SharePoint-Site, Bibliothek, Retention Label | IDs in `.env`; Retention Label wird nicht gesetzt |
@@ -309,8 +326,3 @@ Bewusste Abweichungen bzw. Auslegungen:
   Endpunkt auch Seriennummern findet.
 - **Offboarding ohne Geräte** ist nicht möglich (ein Protokoll braucht mindestens ein Gerät).
 - **Mail doppelt** ist in genau einem Absturzfenster möglich (siehe Sicherheit und Datenschutz).
-
-Zusätzlich offen: SPEC §6.2 nennt für die Mapping-Variante einen Abgleich mit Entra ID über
-Graph `GET /users`. Dafür wäre eine weitere Graph-Berechtigung nötig (`User.Read.All` oder
-`User.ReadBasic.All`), was `CLAUDE.md` Regel 5 ohne Rückfrage ausschließt. Name und Abteilung
-kommen deshalb aus der Mapping-Tabelle bzw. dem CSV-Import.

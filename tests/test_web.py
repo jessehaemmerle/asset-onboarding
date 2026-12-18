@@ -891,3 +891,87 @@ def test_pin_guard_does_not_grant_extra_guesses_to_parallel_requests(clock: Fake
 
     evaluated = [r for r in results if not r.locked_seconds or r.locked_seconds == 300]
     assert len(evaluated) == 5  # everything after the fifth wrong PIN was refused unseen
+
+
+# -- Entra reconciliation --------------------------------------------------------------------------
+
+
+class FakeDirectory:
+    def __init__(self) -> None:
+        from app.integrations.persons import DirectoryUser
+
+        self.users = {
+            "max@example.test": DirectoryUser("Max Muster", "max.muster@example.test", "Brauerei")
+        }
+        self.calls: list[str] = []
+
+    async def lookup(self, upn: str) -> Any:
+        self.calls.append(upn)
+        return self.users.get(upn)
+
+
+@pytest.fixture
+def entra_app(tmp_path: Path, clock: FakeClock) -> Iterator[tuple[App, FakeDirectory]]:
+    directory = FakeDirectory()
+    application = create_app(
+        make_settings(tmp_path),
+        clock=clock,
+        config=CONFIG,
+        texts=TEXTS,
+        uploader=FakeUploader(),
+        mailer=FakeMailer(),
+        directory=directory,
+    )
+    with TestClient(application) as client:
+        yield App(client, clock, FakeUploader(), FakeMailer()), directory
+
+
+def test_upn_is_enough_when_the_directory_is_connected(
+    entra_app: tuple[App, FakeDirectory],
+) -> None:
+    app, directory = entra_app
+    with session_scope(app.ctx.sessions) as session:
+        session.add(AssetCache(asset_id=1, assigned_to=ACCOUNT, synced_at=app.clock.now()))
+
+    saved = app.post(
+        "/admin/persons", {"account_id": ACCOUNT, "display_name": "", "upn": "max@example.test"}
+    )
+
+    assert saved.status_code == 303
+    assert directory.calls == ["max@example.test"]
+    page = app.get("/").text
+    assert "Max Muster" in page
+    assert "Brauerei" in page
+    assert app.get(BASE).status_code == 200  # the person can be used right away
+
+
+def test_csv_with_upns_only_is_completed_from_the_directory(
+    entra_app: tuple[App, FakeDirectory],
+) -> None:
+    app, _ = entra_app
+    rows = f"{ACCOUNT};;max@example.test\nacc-2;;nobody@example.test\n"
+    csv = f"account_id;display_name;upn\n{rows}".encode()
+
+    imported = app.post(
+        "/admin/persons/import", files={"file": ("p.csv", io.BytesIO(csv), "text/csv")}
+    )
+    app.client.portal.call(app.ctx.wait_background)  # type: ignore[union-attr]
+
+    assert imported.status_code == 303
+    with session_scope(app.ctx.sessions) as session:
+        names = {p.account_id: p.display_name for p in session.scalars(select(Person))}
+    assert names == {ACCOUNT: "Max Muster", "acc-2": ""}  # unknown UPN stays unnamed and visible
+    assert "Name fehlt" in app.get("/admin/persons").text
+
+
+def test_name_stays_mandatory_without_the_directory(app: App) -> None:
+    response = app.post(
+        "/admin/persons", {"account_id": ACCOUNT, "display_name": "", "upn": "max@example.test"}
+    )
+
+    assert response.status_code == 422
+    csv = f"account_id;display_name;upn\n{ACCOUNT};;max@example.test\n".encode()
+    broken = app.post(
+        "/admin/persons/import", files={"file": ("p.csv", io.BytesIO(csv), "text/csv")}
+    )
+    assert broken.status_code == 422

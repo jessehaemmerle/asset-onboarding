@@ -29,6 +29,13 @@ accessories:
   - Tasche
   - SIM-Karte
 
+persons:
+  # Abgleich mit Entra ID für Personen mit hinterlegtem UPN (SPEC §6.2 B):
+  #   off   kein Abgleich, Name und Abteilung nur aus Admin-Seite/CSV
+  #   basic Name und Mail, braucht die Graph-Berechtigung User.ReadBasic.All
+  #   full  zusätzlich Abteilung, braucht User.Read.All (am 2026-12-18 freigegeben)
+  entra_enrichment: full
+
 sharepoint:
   base_folder: Geraeteuebergabe   # offen, SPEC §13.5: Site/Bibliothek kommen aus .env
 

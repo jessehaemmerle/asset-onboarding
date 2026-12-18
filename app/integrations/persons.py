@@ -36,6 +36,21 @@ class PersonLookupError(Exception):
         self.status_code = status_code
 
 
+@dataclass(frozen=True)
+class DirectoryUser:
+    """What the directory (Entra ID) knows about a UPN."""
+
+    display_name: str | None
+    email: str | None
+    department: str | None
+
+
+class Directory(Protocol):
+    async def lookup(self, upn: str) -> DirectoryUser | None:
+        """Return the user, or ``None`` if the directory has no such UPN."""
+        ...
+
+
 class PersonResolver(Protocol):
     async def resolve(self, account_id: str) -> PersonInfo | None:
         """Return the person, or ``None`` if this source does not know the account."""

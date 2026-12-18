@@ -176,3 +176,12 @@ def test_smtp_in_production_needs_an_explicit_decision_about_starttls() -> None:
         make(mail_transport="smtp", smtp_host="relay")
     assert make(mail_transport="smtp", smtp_host="relay", smtp_starttls=False)
     assert make(mail_transport="smtp", smtp_host="relay", smtp_starttls=True)
+
+
+def test_entra_reconciliation_is_off_unless_configured() -> None:
+    from app.settings import AppConfig, load_app_config
+
+    assert AppConfig().persons.entra_enrichment == "off"
+    assert load_app_config(Path("config")).persons.entra_enrichment == "full"
+    with pytest.raises(ValidationError):
+        AppConfig.model_validate({"persons": {"entra_enrichment": "everything"}})
