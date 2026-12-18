@@ -21,7 +21,12 @@ PIN_HASH_PATTERN = re.compile(r"scrypt:[0-9a-f]{32}:[0-9a-f]{64}")
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        extra="ignore",
+        hide_input_in_errors=True,
+        env_ignore_empty=True,  # "NAME=" in .env means "not set"
+    )
 
     env: Literal["dev", "prod"] = "prod"
     app_base_url: str = "http://localhost:8000"
@@ -65,7 +70,7 @@ class Settings(BaseSettings):
     mail_sender: str | None = None
     smtp_host: str | None = None
     smtp_port: int = 25
-    smtp_starttls: bool = False
+    smtp_starttls: bool | None = None  # no default in production: decide per relay
     smtp_username: str | None = None
     smtp_password: SecretStr | None = None
 
@@ -139,6 +144,11 @@ class Settings(BaseSettings):
                 )
         if self.mail_transport == "smtp":
             need("smtp_host")
+            if self.env == "prod" and self.smtp_starttls is None:
+                problems.append(
+                    "SMTP_STARTTLS must be set: true, or false for a relay without TLS "
+                    "(the signed PDF then travels unencrypted inside the network)"
+                )
         if self.person_resolver == "jira":
             need("jira_base_url", "jira_user_email", "jira_api_token")
 

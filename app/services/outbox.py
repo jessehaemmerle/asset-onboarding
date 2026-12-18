@@ -36,6 +36,9 @@ log = logging.getLogger(__name__)
 
 _IN_PROGRESS = (Status.SIGNED, Status.PDF_CREATED, Status.UPLOADED, Status.MAILED)
 _FAILED = (Status.FAILED_UPLOAD, Status.FAILED_MAIL)
+# States that can carry a retry schedule: the failed ones, plus the two steps that have no
+# failed status of their own (PDF creation and the final MAILED -> DONE).
+_RETRYABLE = (*_FAILED, Status.SIGNED, Status.MAILED)
 _FAILURE_STATUS = {
     Status.PDF_CREATED: Status.FAILED_UPLOAD,
     Status.FAILED_UPLOAD: Status.FAILED_UPLOAD,
@@ -132,7 +135,7 @@ class Outbox:
                         # not exist; if it ever does, it must not be stuck.
                         Protocol.status.in_((*_IN_PROGRESS, *_FAILED))
                         & Protocol.failed_since.is_(None),
-                        Protocol.status.in_((*_FAILED, Status.SIGNED))
+                        Protocol.status.in_(_RETRYABLE)
                         & Protocol.next_retry_at.is_not(None)
                         & (Protocol.next_retry_at <= now),
                     )
@@ -144,7 +147,7 @@ class Outbox:
                     Protocol.failed_since.is_not(None),
                     Protocol.next_retry_at.is_(None),
                     Protocol.alert_sent_at.is_(None),
-                    Protocol.status.in_((*_FAILED, Status.SIGNED)),
+                    Protocol.status.in_(_RETRYABLE),
                 )
             ).all()
         for protocol_id in due:

@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -151,3 +153,26 @@ def test_smtp_login_with_starttls_is_accepted() -> None:
         smtp_password="p",
         smtp_starttls=True,
     )
+
+
+def test_copied_env_example_starts_in_dev_and_names_what_is_missing_in_prod(tmp_path: Path) -> None:
+    example = Path(".env.example").read_text(encoding="utf-8")
+    dev = tmp_path / "dev.env"
+    dev.write_text(example.replace("ENV=prod", "ENV=dev"), encoding="utf-8")
+    prod = tmp_path / "prod.env"
+    prod.write_text(example, encoding="utf-8")
+
+    assert Settings(_env_file=dev).mail_transport == "console"  # type: ignore[call-arg]
+    with pytest.raises(ValidationError) as excinfo:
+        Settings(_env_file=prod)  # type: ignore[call-arg]
+    message = str(excinfo.value)
+    assert "SESSION_SECRET is required" in message
+    assert "MAIL_TRANSPORT is required" in message
+    assert "valid boolean" not in message  # blanks are "not set", not type errors
+
+
+def test_smtp_in_production_needs_an_explicit_decision_about_starttls() -> None:
+    with pytest.raises(ValidationError, match="SMTP_STARTTLS"):
+        make(mail_transport="smtp", smtp_host="relay")
+    assert make(mail_transport="smtp", smtp_host="relay", smtp_starttls=False)
+    assert make(mail_transport="smtp", smtp_host="relay", smtp_starttls=True)

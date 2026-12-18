@@ -159,8 +159,9 @@ Test-ServicePrincipalAuthorization -Identity "Uebergabe-App" -Resource it-ueberg
 Wichtig: Bei dieser Variante darf `Mail.Send` **nicht** zusätzlich tenantweit in Entra ID
 zugestimmt sein, sonst gilt die Einschränkung nicht. Änderungen brauchen bis zu zwei Stunden.
 
-**Variante SMTP** (`MAIL_TRANSPORT=smtp`, interner Relay): `SMTP_HOST`, `SMTP_PORT`, optional
-`SMTP_STARTTLS=true` sowie `SMTP_USERNAME` / `SMTP_PASSWORD`.
+**Variante SMTP** (`MAIL_TRANSPORT=smtp`, interner Relay): `SMTP_HOST`, `SMTP_PORT` und
+`SMTP_STARTTLS` (Pflichtangabe: `true`, oder bewusst `false` für einen Relay ohne TLS), optional
+`SMTP_USERNAME` / `SMTP_PASSWORD` (nur mit STARTTLS).
 
 In beiden Fällen `MAIL_SENDER` setzen und die Empfänger in `config/app.yaml` eintragen.
 
@@ -258,7 +259,9 @@ nach 10 Stunden bzw. 15 Minuten Inaktivität). Sofort für alle: `SESSION_SECRET
 starten. Kompromittierte Schlüssel (AssetIT, Graph, Jira, SMTP) beim Anbieter rotieren, `.env`
 anpassen, neu starten.
 
-**Update:** `git pull && docker compose up -d --build`. Migrationen laufen beim Start. Vendor-
+**Update:** `git pull && docker compose up -d --build`. Migrationen laufen beim Start. (Bis
+zum ersten Produktivstart wurde die Anfangsmigration noch überarbeitet: Testdatenbanken aus
+früheren Ständen bitte verwerfen und mit leerem Volume beginnen.) Vendor-
 Dateien (HTMX, signature_pad, Fonts) liegen lokal, siehe `app/web/static/vendor/README.md`.
 
 ## Sicherheit und Datenschutz

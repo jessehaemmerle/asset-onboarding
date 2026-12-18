@@ -426,3 +426,20 @@ async def test_one_broken_protocol_does_not_stop_the_others(
     assert failed.status == Status.FAILED_UPLOAD
     assert failed.last_error == "PermissionError"
     assert failed.next_retry_at is not None
+
+
+async def test_failure_of_the_final_step_is_retried_too(env: Env) -> None:
+    protocol_id = env.with_pdf()
+    await env.outbox.process(protocol_id)
+    with session_scope(env.sessions) as session:  # MAILED -> DONE could not be written
+        protocol = session.get(Protocol, protocol_id)
+        assert protocol is not None
+        protocol.status = Status.MAILED
+        protocol.failed_since = env.clock.now()
+        protocol.next_retry_at = env.clock.now()
+        protocol.retry_count = 1
+
+    assert await env.outbox.run_due() == 1
+
+    assert env.get(protocol_id).status == Status.DONE
+    assert len(env.mailer.protocol_mails) == 1

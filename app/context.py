@@ -177,7 +177,7 @@ def build_context(
                 host=settings.secret("smtp_host"),
                 port=settings.smtp_port,
                 sender=settings.secret("mail_sender"),
-                starttls=settings.smtp_starttls,
+                starttls=bool(settings.smtp_starttls),
                 username=settings.smtp_username,
                 password=settings.smtp_password.get_secret_value()
                 if settings.smtp_password
