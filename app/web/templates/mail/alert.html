@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="de-AT">
+<body style="margin:0;padding:16px;font-family:Segoe UI,Arial,sans-serif;font-size:14px;line-height:1.45;color:#16201d;">
+<div style="padding:10px 14px;border:2px solid #a3261e;border-left-width:6px;">
+  <p style="margin:0 0 6px;color:#a3261e;"><strong>{{ step }} für {{ protocol.number }} ist seit {{ hours }} Stunden nicht möglich.</strong></p>
+  <p style="margin:0;">Es wird nicht mehr automatisch versucht. Das unterschriebene PDF liegt lokal auf dem Server und ist nicht verloren.</p>
+</div>
+<table style="border-collapse:collapse;margin:14px 0;">
+  <tr><td style="padding:2px 16px 2px 0;color:#4a5552;">Vorgang</td><td>{{ TYPE_LABELS[protocol.type] }}</td></tr>
+  <tr><td style="padding:2px 16px 2px 0;color:#4a5552;">Unterschrieben</td><td>{{ protocol.signed_at | localdt }}</td></tr>
+  <tr><td style="padding:2px 16px 2px 0;color:#4a5552;">Versuche</td><td>{{ protocol.retry_count }}</td></tr>
+  <tr><td style="padding:2px 16px 2px 0;color:#4a5552;">Letzter Fehler</td><td>{{ protocol.last_error or "–" }}</td></tr>
+</table>
+<p style="margin:0;"><a href="{{ admin_url }}">Admin-Seite öffnen</a> und dort „Erneut versuchen“ wählen, sobald die Ursache behoben ist.</p>
+</body>
+</html>

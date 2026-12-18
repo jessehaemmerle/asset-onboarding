@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="de-AT">
+<body style="margin:0;padding:16px;font-family:Segoe UI,Arial,sans-serif;font-size:14px;line-height:1.45;color:#16201d;">
+<p style="margin:0 0 12px;"><strong>{{ TYPE_LABELS[protocol.type] }}</strong> · {{ protocol.number }} · {{ protocol.signed_at | localdt }}</p>
+<table style="border-collapse:collapse;margin:0 0 14px;">
+  <tr><td style="padding:2px 16px 2px 0;color:#4a5552;">Mitarbeiter</td><td>{{ protocol.employee_name }}{% if protocol.employee_department %} ({{ protocol.employee_department }}){% endif %}</td></tr>
+  <tr><td style="padding:2px 16px 2px 0;color:#4a5552;">IT-Mitarbeiter</td><td>{{ protocol.it_user_name }}</td></tr>
+</table>
+
+{% macro asset_list(title, items) %}
+{% if items %}
+<p style="margin:14px 0 4px;"><strong>{{ title }}</strong></p>
+<ul style="margin:0;padding-left:20px;">
+  {% for item in items %}
+  <li>{{ item.asset_tag or "–" }} · {{ item.name or item.model or "–" }}{% if item.serial %} · SN {{ item.serial }}{% endif %}{% if item.condition %} · {{ CONDITION_LABELS[item.condition] }}{% endif %}{% if item.note %} · {{ item.note }}{% endif %}</li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endmacro %}
+
+{{ asset_list("Ausgegeben", issued) }}
+{{ asset_list("Zurückgenommen", returned) }}
+
+{% if missing %}
+<div style="margin:16px 0;padding:10px 14px;border:2px solid #a3261e;border-left-width:6px;color:#a3261e;">
+  <p style="margin:0 0 4px;"><strong>FEHLT – nicht zurückgegeben</strong></p>
+  <ul style="margin:0;padding-left:20px;">
+    {% for item in missing %}
+    <li><strong>{{ item.asset_tag or "–" }} · {{ item.name or item.model or "–" }}{% if item.serial %} · SN {{ item.serial }}{% endif %}</strong></li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+{% if accessories %}<p style="margin:14px 0 0;"><strong>Zubehör:</strong> {{ accessories | join(", ") }}</p>{% endif %}
+{% if protocol.note %}<p style="margin:8px 0 0;white-space:pre-wrap;"><strong>Bemerkung:</strong> {{ protocol.note }}</p>{% endif %}
+
+{% if checkin %}
+<div style="margin:16px 0;padding:10px 14px;background:#f3f5f4;border-left:6px solid #1f5a46;">
+  <p style="margin:0 0 4px;"><strong>Für die IT – noch in AssetIT einchecken:</strong></p>
+  <ul style="margin:0;padding-left:20px;">
+    {% for item in checkin %}<li>{{ item.asset_tag or "–" }} · {{ item.name or item.model or "–" }}</li>{% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<p style="margin:16px 0 0;">
+  {% if protocol.sharepoint_url %}<a href="{{ protocol.sharepoint_url }}">Protokoll in SharePoint öffnen</a><br>{% endif %}
+  {% if attached %}Das unterschriebene Protokoll liegt als PDF bei.{% else %}Das PDF ist für einen Anhang zu groß; es liegt in SharePoint.{% endif %}
+</p>
+<p style="margin:16px 0 0;color:#4a5552;font-size:12px;">Automatisch erstellt von der Übergabe-App der IT.</p>
+</body>
+</html>

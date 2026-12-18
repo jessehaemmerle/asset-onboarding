@@ -57,3 +57,30 @@ def engine(tmp_path: Path) -> Iterator[Engine]:
 @pytest.fixture
 def session_factory(engine: Engine) -> SessionFactory:
     return create_session_factory(engine)
+
+
+def signature_png(strokes: int = 6, size: tuple[int, int] = (600, 200)) -> bytes:
+    """A scribble on a transparent canvas, like signature_pad produces."""
+    import io
+
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGBA", size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    for i in range(strokes):
+        draw.line([(40 + i * 60, 150), (80 + i * 60, 40), (110 + i * 60, 160)], fill=(0, 0, 0, 255), width=3)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def signature_data_url(strokes: int = 6) -> str:
+    import base64
+
+    return "data:image/png;base64," + base64.b64encode(signature_png(strokes)).decode("ascii")
+
+
+def stroke_json(points: int = 60) -> str:
+    return json.dumps(
+        [{"points": [{"x": i, "y": i % 7, "time": i, "pressure": 0.5} for i in range(points)]}]
+    )

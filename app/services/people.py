@@ -1,0 +1,172 @@
+"""Person table: upsert, CSV import, search, and resolving newly seen assignees."""
+
+from __future__ import annotations
+
+import csv
+import io
+import logging
+import re
+from dataclasses import dataclass
+
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from app.clock import Clock
+from app.db.models import AssetCache, Person
+from app.db.session import SessionFactory, session_scope
+from app.integrations.persons import PersonInfo, PersonLookupError, PersonResolver
+from app.logging_setup import log_event
+
+log = logging.getLogger(__name__)
+
+_HUMAN_SOURCES = {"manual", "csv"}
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+CSV_COLUMNS = ("account_id", "display_name", "email", "upn", "department")
+MAX_CSV_ROWS = 5000
+
+
+def upsert_person(session: Session, info: PersonInfo, clock: Clock) -> Person:
+    """Entries maintained by a human are never overwritten by an automatic source."""
+    row = session.get(Person, info.account_id)
+    if row is None:
+        row = Person(account_id=info.account_id, source=info.source, updated_at=clock.now())
+        session.add(row)
+    elif row.source in _HUMAN_SOURCES and info.source not in _HUMAN_SOURCES:
+        return row
+    row.display_name = info.display_name.strip()
+    row.email = (info.email or "").strip() or None
+    row.upn = (info.upn or "").strip() or None
+    row.department = (info.department or "").strip() or None
+    row.source = info.source
+    row.updated_at = clock.now()
+    return row
+
+
+def split_name(display_name: str) -> tuple[str, str]:
+    """``(first names, last name)``. Accepts "Max Muster" and "Muster, Max"."""
+    name = " ".join(display_name.split())
+    if "," in name:
+        last, _, first = name.partition(",")
+        return first.strip(), last.strip()
+    first, _, last = name.rpartition(" ")
+    return first, last
+
+
+def parse_persons_csv(text: str) -> tuple[list[PersonInfo], list[str]]:
+    """Returns ``(people, errors)``. Nothing is imported unless ``errors`` is empty."""
+    text = text.lstrip("\ufeff")
+    first_line = text.split("\n", 1)[0]
+    delimiter = ";" if first_line.count(";") > first_line.count(",") else ","
+    reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
+    header = [h.strip().lower() for h in reader.fieldnames or []]
+    if "account_id" not in header or "display_name" not in header:
+        return [], ["Kopfzeile fehlt. Erwartet: " + ";".join(CSV_COLUMNS)]
+
+    people: list[PersonInfo] = []
+    errors: list[str] = []
+    for line, raw in enumerate(reader, start=2):
+        if line > MAX_CSV_ROWS + 1:
+            errors.append(f"Zeile {line}: zu viele Zeilen (maximal {MAX_CSV_ROWS})")
+            break
+        row = {(k or "").strip().lower(): (v or "").strip() for k, v in raw.items()}
+        if not row.get("account_id"):
+            errors.append(f"Zeile {line}: account_id fehlt")
+        elif not row.get("display_name"):
+            errors.append(f"Zeile {line}: display_name fehlt")
+        elif row.get("email") and not _EMAIL.match(row["email"]):
+            errors.append(f"Zeile {line}: E-Mail-Adresse ist ungültig")
+        else:
+            people.append(
+                PersonInfo(
+                    row["account_id"],
+                    row["display_name"],
+                    row.get("email") or None,
+                    row.get("upn") or None,
+                    row.get("department") or None,
+                    "csv",
+                )
+            )
+    return ([], errors) if errors else (people, [])
+
+
+@dataclass(frozen=True)
+class PersonHit:
+    account_id: str
+    display_name: str
+    email: str | None
+    department: str | None
+    asset_count: int
+    known: bool
+
+
+def _like(term: str) -> str:
+    escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def search_people(session: Session, query: str, limit: int = 20) -> list[PersonHit]:
+    """Known people by name or e-mail, plus assignees from the cache that have no entry yet."""
+    term = query.strip()[:100]
+    counts: dict[str | None, int] = dict(
+        session.execute(
+            select(AssetCache.assigned_to, func.count())
+            .where(AssetCache.assigned_to.is_not(None))
+            .group_by(AssetCache.assigned_to)
+        ).all()
+    )
+
+    people = select(Person).order_by(func.lower(Person.display_name)).limit(limit)
+    if term:
+        pattern = _like(term.lower())
+        people = people.where(
+            or_(
+                func.lower(Person.display_name).like(pattern, escape="\\"),
+                func.lower(func.coalesce(Person.email, "")).like(pattern, escape="\\"),
+            )
+        )
+    hits = [
+        PersonHit(p.account_id, p.display_name, p.email, p.department, counts.get(p.account_id, 0), True)
+        for p in session.scalars(people)
+    ]
+
+    known_ids = set(session.scalars(select(Person.account_id)))
+    unknown = sorted(a for a in counts if a and a not in known_ids)
+    if term:
+        unknown = [a for a in unknown if term.lower() in a.lower()]
+    hits += [PersonHit(a, "", None, None, counts[a], False) for a in unknown]
+    return hits[:limit]
+
+
+def unknown_assignees(session: Session) -> list[tuple[str, int]]:
+    """``(account_id, asset count)`` for assignees without a person entry."""
+    known = select(Person.account_id)
+    rows = session.execute(
+        select(AssetCache.assigned_to, func.count())
+        .where(AssetCache.assigned_to.is_not(None), AssetCache.assigned_to.not_in(known))
+        .group_by(AssetCache.assigned_to)
+        .order_by(AssetCache.assigned_to)
+    )
+    return [(account, count) for account, count in rows if account]
+
+
+async def resolve_missing_persons(
+    session_factory: SessionFactory, resolver: PersonResolver, clock: Clock, limit: int = 50
+) -> int:
+    """Ask the resolver about assignees we have no entry for. Returns how many were added."""
+    with session_scope(session_factory) as session:
+        missing = [account for account, _ in unknown_assignees(session)][:limit]
+    created = 0
+    for account_id in missing:
+        try:
+            info = await resolver.resolve(account_id)
+        except PersonLookupError as exc:
+            log_event(log, "person.lookup_failed", logging.WARNING, status=exc.status_code)
+            continue
+        if info is None:
+            continue
+        with session_scope(session_factory) as session:
+            upsert_person(session, info, clock)
+        created += 1
+    if created:
+        log_event(log, "person.resolved", count=created)
+    return created

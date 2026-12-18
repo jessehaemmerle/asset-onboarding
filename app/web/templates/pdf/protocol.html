@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="de-AT">
+<head>
+<meta charset="utf-8">
+<title>Geräteübergabeprotokoll {{ protocol.number }}</title>
+<style>
+{% for family, file, weights in [
+  ("Barlow", "barlow", [400, 500, 600, 700]),
+  ("Barlow Semi Condensed", "barlow-semi-condensed", [500, 600, 700]),
+] %}
+{% for weight in weights %}
+@font-face {
+  font-family: "{{ family }}"; font-weight: {{ weight }}; font-style: normal;
+  src: url("fonts/{{ file }}-latin-{{ weight }}-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304,
+    U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "{{ family }}"; font-weight: {{ weight }}; font-style: normal;
+  src: url("fonts/{{ file }}-latin-ext-{{ weight }}-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF,
+    U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+{% endfor %}
+{% endfor %}
+
+@page {
+  size: A4;
+  margin: 16mm 15mm 20mm 15mm;
+  @bottom-left { content: "{{ protocol.number }}"; }
+  @bottom-center { content: "Elektronisch erstellt mit Übergabe-App v{{ app_version }}"; }
+  @bottom-right { content: "Seite " counter(page) " von " counter(pages); }
+  @bottom-left, @bottom-center, @bottom-right {
+    font: 500 10pt "Barlow Semi Condensed", sans-serif;
+    color: #4a5552;
+    vertical-align: top;
+    padding-top: 4mm;
+  }
+}
+
+* { box-sizing: border-box; }
+html { font: 400 10.5pt/1.4 "Barlow", sans-serif; color: #16201d; }
+body { margin: 0; }
+h1, h2, p, dl, dd, table { margin: 0; }
+
+.head { display: flex; justify-content: space-between; align-items: flex-start;
+        border-bottom: 1.2pt solid #16201d; padding-bottom: 4mm; }
+.brand { font: 600 12pt "Barlow Semi Condensed", sans-serif; }
+.brand img { max-height: 16mm; max-width: 55mm; display: block; }
+.brand span { display: block; font-weight: 500; color: #4a5552; }
+h1 { font: 700 19pt/1.15 "Barlow Semi Condensed", sans-serif; margin-top: 5mm; }
+.meta { text-align: right; font: 500 10.5pt "Barlow Semi Condensed", sans-serif; }
+.meta strong { display: block; font-size: 14pt; font-weight: 700; }
+
+.parties { display: flex; gap: 8mm; margin-top: 5mm; }
+.parties section { flex: 1; }
+h2 { font: 600 12pt "Barlow Semi Condensed", sans-serif; margin: 6mm 0 1.5mm; }
+.parties h2 { margin-top: 0; }
+dl { display: grid; grid-template-columns: 24mm 1fr; row-gap: 0.4mm; }
+dt { color: #4a5552; }
+dd { overflow-wrap: anywhere; }
+
+table { width: 100%; border-collapse: collapse; table-layout: fixed; font: 500 10pt/1.3 "Barlow Semi Condensed", sans-serif; }
+thead { display: table-header-group; }
+th { text-align: left; font-weight: 600; border-bottom: 0.8pt solid #16201d; padding: 1.2mm 1.5mm 1.2mm 0; }
+td { border-bottom: 0.4pt solid #c5ccca; padding: 1.4mm 1.5mm 1.4mm 0; vertical-align: top;
+     overflow-wrap: break-word; }
+tr { break-inside: avoid; }
+td.tag { font-weight: 700; white-space: nowrap; }
+td.missing { color: #a3261e; font-weight: 700; }
+.empty { color: #4a5552; }
+
+.alert { margin-top: 5mm; border: 1.2pt solid #a3261e; border-left-width: 4pt; padding: 3mm 4mm;
+         color: #a3261e; break-inside: avoid; }
+.alert h2 { margin: 0 0 1mm; color: #a3261e; }
+.alert ul { margin: 0; padding-left: 5mm; }
+.alert li { font-weight: 600; }
+
+.accessories { columns: 3; padding-left: 5mm; margin: 0; }
+.note { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.confirm { margin-top: 7mm; break-inside: avoid; }
+.confirm p { border-left: 2.5pt solid #1f5a46; padding: 1mm 0 1mm 4mm; }
+.signature { margin-top: 5mm; width: 95mm; }
+.signature img { display: block; height: 26mm; max-width: 95mm; object-fit: contain; object-position: left bottom; }
+.signature .line { border-top: 0.8pt solid #16201d; padding-top: 1.2mm; }
+.signature .name { font-weight: 600; }
+</style>
+</head>
+<body>
+
+<header class="head">
+  <div class="brand">
+    {% if logo_uri %}<img src="{{ logo_uri }}" alt="{{ organization }}">{% else %}{{ organization }}{% endif %}
+    <span>IT</span>
+  </div>
+  <div class="meta">
+    <strong>{{ protocol.number }}</strong>
+    {{ protocol.signed_at | localdt }}
+  </div>
+</header>
+
+<h1>Geräteübergabeprotokoll – {{ TYPE_LABELS[ptype] }}</h1>
+
+<div class="parties">
+  <section>
+    <h2>Mitarbeiter</h2>
+    <dl>
+      <dt>Name</dt><dd>{{ protocol.employee_name }}</dd>
+      {% if protocol.employee_email %}<dt>E-Mail</dt><dd>{{ protocol.employee_email }}</dd>{% endif %}
+      {% if protocol.employee_department %}<dt>Abteilung</dt><dd>{{ protocol.employee_department }}</dd>{% endif %}
+    </dl>
+  </section>
+  <section>
+    <h2>IT-Mitarbeiter</h2>
+    <dl>
+      <dt>Name</dt><dd>{{ protocol.it_user_name }}</dd>
+    </dl>
+  </section>
+</div>
+
+{% macro asset_table(items, show_status=false, show_condition=true) %}
+<table>
+  <thead>
+    <tr>
+      <th style="width: 18mm">Asset-Tag</th>
+      <th>Bezeichnung</th>
+      <th>Modell</th>
+      <th style="width: 25mm">Seriennummer</th>
+      <th style="width: 19mm">Kategorie</th>
+      {% if show_status %}<th style="width: 22mm">Status</th>{% endif %}
+      {% if show_condition %}<th style="width: 28mm">Zustand</th>{% endif %}
+      <th>Bemerkung</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for item in items %}
+    <tr>
+      <td class="tag">{{ item.asset_tag or "–" }}</td>
+      <td>{{ item.name or "–" }}</td>
+      <td>{{ item.model or "–" }}</td>
+      <td>{{ item.serial or "–" }}</td>
+      <td>{{ item.category or "–" }}</td>
+      {% if show_status %}
+      <td class="{{ 'missing' if item.return_status == 'MISSING' else '' }}">{{ RETURN_LABELS[item.return_status] if item.return_status else "–" }}</td>
+      {% endif %}
+      {% if show_condition %}<td>{{ CONDITION_LABELS[item.condition] if item.condition else "–" }}</td>{% endif %}
+      <td>{{ item.note or "–" }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}
+
+{% if ptype == "SWAP" %}
+  <h2>Ausgegeben</h2>
+  {{ asset_table(issued, show_condition=false) }}
+  <h2>Zurückgenommen</h2>
+  {{ asset_table(taken_back) }}
+{% elif ptype == "OFFBOARDING" %}
+  <h2>Geräte</h2>
+  {{ asset_table(taken_back, show_status=true) }}
+  {% if missing %}
+  <div class="alert">
+    <h2>Nicht zurückgegeben</h2>
+    <ul>
+      {% for item in missing %}
+      <li>{{ item.asset_tag or "–" }} · {{ item.name or item.model or "–" }}{% if item.serial %} · Seriennummer {{ item.serial }}{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+{% else %}
+  <h2>Ausgegebene Geräte</h2>
+  {{ asset_table(issued, show_condition=false) }}
+{% endif %}
+
+<h2>Zubehör</h2>
+{% if accessories %}
+<ul class="accessories">
+  {% for accessory in accessories %}<li>{{ accessory }}</li>{% endfor %}
+</ul>
+{% else %}
+<p class="empty">Kein Zubehör vermerkt.</p>
+{% endif %}
+
+{% if protocol.note %}
+<h2>Bemerkung</h2>
+<p class="note">{{ protocol.note }}</p>
+{% endif %}
+
+<section class="confirm">
+  <h2>Bestätigung</h2>
+  <p>{{ confirmation }}</p>
+  <div class="signature">
+    <img src="{{ signature_uri }}" alt="Unterschrift">
+    <div class="line">
+      <div class="name">{{ protocol.employee_name }}</div>
+      <div>{{ location }}, {{ protocol.signed_at | localdt }}</div>
+    </div>
+  </div>
+</section>
+
+</body>
+</html>
