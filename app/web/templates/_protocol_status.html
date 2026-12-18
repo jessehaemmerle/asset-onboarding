@@ -1,0 +1,13 @@
+{% macro line(state, label, failed_text) %}
+<li class="is-{{ state }}">
+  <span class="progress-mark" aria-hidden="true">{{ "✓" if state == "done" else ("!" if state == "failed" else "…") }}</span>
+  <span>{{ label }}{% if state == "failed" %}<small>{{ failed_text }}</small>{% elif state == "pending" %}<small>läuft …</small>{% endif %}</span>
+</li>
+{% endmacro %}
+{% set retry_text = "Die IT wurde per Mail alarmiert. Nach der Behebung auf der Admin-Seite „Erneut versuchen“ wählen." if progress.gave_up else "Noch nicht gelungen, wird automatisch erneut versucht." %}
+<ul class="progress" id="progress"
+  {% if not progress.settled %}hx-get="/protocols/{{ protocol.id }}/status" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  {{ line(progress.pdf, "PDF erstellt", retry_text) }}
+  {{ line(progress.upload, "In SharePoint abgelegt", retry_text) }}
+  {{ line(progress.mail, "Mail versendet", retry_text) }}
+</ul>

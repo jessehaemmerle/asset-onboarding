@@ -1,0 +1,14 @@
+<div class="sync" id="sync-status"
+  {% if sync.running %}hx-get="/sync/status{{ '?reload=1' if reload_when_done else '' }}" hx-trigger="every 3s" hx-swap="outerHTML"{% endif %}>
+  {% if not sync.configured %}
+  <span class="sync-text">AssetIT ist nicht verbunden.</span>
+  {% elif sync.running %}
+  <span class="sync-text" role="status">AssetIT wird abgefragt …</span>
+  {% else %}
+  <span class="sync-text {{ 'is-stale' if sync.error or sync.age is none or sync.age > 30 else '' }}">
+    {% if sync.age is none %}Noch kein Stand aus AssetIT.{% elif sync.age < 1 %}Stand: gerade eben{% else %}Stand: vor {{ sync.age }} Min.{% endif %}
+    {% if sync.error %} Letzter Abruf fehlgeschlagen.{% endif %}
+  </span>
+  <button class="button button-small" type="button" hx-post="/sync/refresh" hx-target="#sync-status" hx-swap="outerHTML">Aktualisieren</button>
+  {% endif %}
+</div>

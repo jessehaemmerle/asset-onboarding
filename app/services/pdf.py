@@ -113,18 +113,24 @@ def render_pdf(
         raise ValueError("signature is missing")
     ptype = ProtocolType(protocol.type)
     items = list(protocol.items)
-    html = _environment(config.timezone).get_template("pdf/protocol.html").render(
-        protocol=protocol,
-        ptype=ptype.value,
-        issued=[i for i in items if i.direction == Direction.OUT],
-        taken_back=[i for i in items if i.direction == Direction.IN],
-        missing=[i for i in items if i.return_status == ReturnStatus.MISSING],
-        accessories=accessories_of(protocol),
-        confirmation=texts.confirmation_for(ptype.value).replace("{v}", protocol.policy_version),
-        organization=config.organization,
-        location=config.signing_location,
-        signature_uri=_data_uri(signature, "image/png"),
-        logo_uri=_logo_uri(config, config_dir),
+    html = (
+        _environment(config.timezone)
+        .get_template("pdf/protocol.html")
+        .render(
+            protocol=protocol,
+            ptype=ptype.value,
+            issued=[i for i in items if i.direction == Direction.OUT],
+            taken_back=[i for i in items if i.direction == Direction.IN],
+            missing=[i for i in items if i.return_status == ReturnStatus.MISSING],
+            accessories=accessories_of(protocol),
+            confirmation=texts.confirmation_for(ptype.value).replace(
+                "{v}", protocol.policy_version
+            ),
+            organization=config.organization,
+            location=config.signing_location,
+            signature_uri=_data_uri(signature, "image/png"),
+            logo_uri=_logo_uri(config, config_dir),
+        )
     )
     document = HTML(
         string=html,
@@ -144,11 +150,15 @@ def create_pdf(
     texts: Texts,
     config_dir: Path | None = None,
 ) -> Path:
-    """SIGNED -> PDF_CREATED: write the file, store its SHA-256, delete the signature from the DB."""
+    """SIGNED -> PDF_CREATED: write the file, store its SHA-256, drop the signature from the DB."""
     if protocol.status != Status.SIGNED:
         raise InvalidTransition(f"{protocol.status} -> {Status.PDF_CREATED} is not allowed")
     pdf = render_pdf(
-        protocol, config=config, texts=texts, signature=protocol.signature_png, config_dir=config_dir
+        protocol,
+        config=config,
+        texts=texts,
+        signature=protocol.signature_png,
+        config_dir=config_dir,
     )
     pdf_dir.mkdir(parents=True, exist_ok=True)
     target = pdf_dir / pdf_filename(protocol, config.timezone)

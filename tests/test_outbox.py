@@ -289,7 +289,9 @@ async def test_alarm_is_retried_until_it_could_be_sent(env: Env) -> None:
 
     assert len(env.mailer.alerts) == 1
     assert env.get(protocol_id).alert_sent_at is not None
-    assert env.mailer.protocol_mails == []  # the protocol mail itself still waits for a manual retry
+    assert (
+        env.mailer.protocol_mails == []
+    )  # the protocol mail itself still waits for a manual retry
 
 
 async def test_missing_local_pdf_fails_and_alerts_immediately(env: Env) -> None:
@@ -355,7 +357,9 @@ async def test_graph_outage_then_recovery_end_to_end(env: Env) -> None:
             return "t"
 
     async with httpx.AsyncClient(base_url="https://graph.microsoft.com/v1.0") as http:
-        uploader = SharePointUploader(GraphClient(http, Token()), "site-id", "drive-id", "Geraeteuebergabe")
+        uploader = SharePointUploader(
+            GraphClient(http, Token()), "site-id", "drive-id", "Geraeteuebergabe"
+        )
         outbox = env.build(uploader=uploader)
         protocol_id = env.with_pdf()
 

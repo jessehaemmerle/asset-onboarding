@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Personen – Übergabe{% endblock %}
+{% block main_class %}page page-wide{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Personen</h1>
+    <p class="lead">AssetIT kennt nur die Atlassian-Konto-ID. Name und E-Mail kommen {{ "aus Jira und von hier" if resolver == "jira" else "von hier" }}.</p>
+  </div>
+  <a class="button" href="/admin">Zurück zum Admin</a>
+</div>
+
+{% set notices = {"saved": "Gespeichert.", "imported": "Die Datei wurde importiert."} %}
+{% if notice in notices %}<p class="notice" role="status">{{ notices[notice] }}</p>{% endif %}
+{% if errors %}
+<div class="alert" role="alert">
+  <strong>Nichts importiert.</strong>
+  <ul>{% for error in errors %}<li>{{ error }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+<section>
+  <h2>{{ "Person ändern" if edit else "Person anlegen oder ändern" }}</h2>
+  <form class="person-form" method="post" action="/admin/persons">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Konto-ID (Atlassian)<input type="text" name="account_id" required maxlength="128" value="{{ edit.account_id if edit else '' }}"></label>
+    <label>Name (Vorname Nachname)<input type="text" name="display_name" required maxlength="200" value="{{ edit.display_name if edit else '' }}"></label>
+    <label>E-Mail<input type="email" name="email" maxlength="320" value="{{ (edit.email or '') if edit else '' }}"></label>
+    <label>UPN<input type="text" name="upn" maxlength="320" value="{{ (edit.upn or '') if edit else '' }}"></label>
+    <label>Abteilung<input type="text" name="department" maxlength="200" value="{{ (edit.department or '') if edit else '' }}"></label>
+    <button class="button button-primary" type="submit">Speichern</button>
+  </form>
+</section>
+
+{% if unknown %}
+<section>
+  <h2>Konten mit Geräten, aber ohne Namen</h2>
+  <table class="table">
+    <thead><tr><th>Konto-ID</th><th>Geräte</th><th></th></tr></thead>
+    <tbody>
+      {% for account_id, count in unknown %}
+      <tr><td>{{ account_id }}</td><td>{{ count }}</td><td><a href="/admin/persons?edit={{ account_id | urlencode }}">Name hinterlegen</a></td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
+<section>
+  <h2>CSV-Import</h2>
+  <p class="hint">UTF-8, Trennzeichen Komma oder Strichpunkt, Kopfzeile: account_id;display_name;email;upn;department. Bei einem Fehler wird nichts importiert.</p>
+  <form class="filters" method="post" action="/admin/persons/import" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label>Datei<input type="file" name="file" accept=".csv,text/csv" required></label>
+    <button class="button button-small" type="submit">Importieren</button>
+  </form>
+</section>
+
+<section>
+  <h2>Alle Personen</h2>
+  {% if persons %}
+  <table class="table">
+    <thead><tr><th>Name</th><th>E-Mail</th><th>Abteilung</th><th>Quelle</th><th></th></tr></thead>
+    <tbody>
+      {% for person in persons %}
+      <tr>
+        <td><a href="/people/{{ person.account_id | urlencode }}">{{ person.display_name }}</a></td>
+        <td>{{ person.email or "–" }}</td>
+        <td>{{ person.department or "–" }}</td>
+        <td>{{ {"manual": "manuell", "csv": "CSV", "jira": "Jira"}.get(person.source, person.source) }}</td>
+        <td><a href="/admin/persons?edit={{ person.account_id | urlencode }}">Ändern</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">Noch keine Personen hinterlegt.</p>
+  {% endif %}
+</section>
+{% endblock %}

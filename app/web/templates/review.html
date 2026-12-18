@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% import "_assets.html" as assets %}
+{% block title %}Geräte prüfen – Übergabe{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ TYPE_LABELS[ptype] }}</h1>
+    <p class="lead">{{ person.display_name }}{% if person.department %}, {{ person.department }}{% endif %}</p>
+  </div>
+  {% with reload_when_done = false %}{% include "_sync_status.html" %}{% endwith %}
+</div>
+
+{% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+
+<p class="hint">
+  {% if ptype in ("ONBOARDING", "ADD") %}Neue Geräte zuerst in AssetIT auschecken, dann hier protokollieren.
+  {% elif ptype == "SWAP" %}Das neue Gerät zuerst in AssetIT auschecken. Das alte nach der Unterschrift in AssetIT einchecken.
+  {% else %}Die Geräte erst nach der Unterschrift in AssetIT einchecken.{% endif %}
+</p>
+
+<form method="post" action="/people/{{ person.account_id | urlencode }}/{{ ptype }}" data-review="{{ ptype }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+  {% if ptype in ("ONBOARDING", "ADD") %}
+  <section>
+    <h2>Geräte, die übergeben werden</h2>
+    {% if proposal.issue %}
+    <ul class="assets">
+      {% for candidate in proposal.issue %}{{ assets.issue_row(candidate, state, lock_documented=(ptype == "ADD")) }}{% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty">In AssetIT ist dieser Person kein Gerät zugewiesen. Dort auschecken, dann oben „Aktualisieren“.</p>
+    {% endif %}
+  </section>
+
+  {% elif ptype == "SWAP" %}
+  <div class="columns">
+    <section>
+      <h2>Neu ausgegeben</h2>
+      {% if proposal.issue %}
+      <ul class="assets">
+        {% for candidate in proposal.issue %}{{ assets.issue_row(candidate, state) }}{% endfor %}
+      </ul>
+      {% else %}
+      <p class="empty">Kein neues Gerät zugewiesen. In AssetIT auschecken, dann oben „Aktualisieren“.</p>
+      {% endif %}
+    </section>
+    <section>
+      <h2>Zurückgenommen</h2>
+      <ul class="assets" id="take-back-list">
+        {% for candidate in proposal.take_back %}{{ assets.swap_return_row(candidate, state) }}{% endfor %}
+        {% for candidate in extra %}{{ assets.swap_return_row(candidate, state) }}{% endfor %}
+      </ul>
+      <div class="asset-search">
+        <label for="asset-q">Anderes Gerät suchen</label>
+        <div class="asset-search-row">
+          <input id="asset-q" name="q" type="search" form="asset-search-form" placeholder="Asset-Tag oder Seriennummer" autocomplete="off">
+          <button class="button" type="submit" form="asset-search-form">Suchen</button>
+        </div>
+        <div id="asset-search-results" aria-live="polite"></div>
+      </div>
+    </section>
+  </div>
+
+  {% else %}
+  <section>
+    <div class="section-head">
+      <h2>Geräte, die zurückkommen müssen</h2>
+      {% if proposal.take_back %}<button class="button button-small" type="button" data-all-returned>Alle als zurückgegeben markieren</button>{% endif %}
+    </div>
+    {% if proposal.take_back %}
+    <ul class="assets">
+      {% for candidate in proposal.take_back %}{{ assets.offboarding_row(candidate, state) }}{% endfor %}
+    </ul>
+    {% else %}
+    <p class="empty">Für diese Person sind keine Geräte bekannt.</p>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  <section>
+    <h2>Zubehör</h2>
+    <ul class="chips">
+      {% for accessory in accessories %}
+      <li><label><input type="checkbox" name="accessory" value="{{ accessory }}" {{ "checked" if accessory in state.accessories else "" }}><span>{{ accessory }}</span></label></li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  <section>
+    <h2><label for="note">Bemerkung</label></h2>
+    <textarea id="note" name="note" rows="3" maxlength="2000">{{ state.note }}</textarea>
+  </section>
+
+  <div class="actions">
+    <a class="button" href="/people/{{ person.account_id | urlencode }}">Zurück</a>
+    <button class="button button-primary button-large" type="submit">Zur Zusammenfassung</button>
+  </div>
+</form>
+{% if ptype == "SWAP" %}
+<form id="asset-search-form" hx-post="/assets/search" hx-target="#asset-search-results"></form>
+{% endif %}
+{% endblock %}

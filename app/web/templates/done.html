@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{{ protocol.number }} – Übergabe{% endblock %}
+{% block main_class %}page page-narrow{% endblock %}
+{% block content %}
+<h1>{{ protocol.number }}</h1>
+<p class="lead">{{ TYPE_LABELS[protocol.type] }} für {{ protocol.employee_name }}, unterschrieben am {{ protocol.signed_at | localdt }}</p>
+
+{% include "_protocol_status.html" %}
+
+{% if protocol.sharepoint_url %}
+<p><a href="{{ protocol.sharepoint_url }}" rel="noreferrer">Protokoll in SharePoint öffnen</a></p>
+{% endif %}
+
+{% set checkin = protocol.items | selectattr("return_status", "equalto", "RETURNED") | list %}
+{% if checkin %}
+<div class="notice">
+  <strong>Jetzt in AssetIT einchecken:</strong>
+  {% for item in checkin %}{{ item.asset_tag or item.name }}{{ ", " if not loop.last else "" }}{% endfor %}
+</div>
+{% endif %}
+
+<div class="actions">
+  <a class="button button-primary button-large" href="/">Neuer Vorgang</a>
+</div>
+{% endblock %}

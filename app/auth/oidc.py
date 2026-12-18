@@ -42,7 +42,9 @@ def user_from_claims(claims: Mapping[str, Any], allowed_group: str) -> ItUser:
     if not allowed_group or allowed_group not in groups:
         raise AccessDenied("not_in_group")
     name = claims.get("name")
-    return ItUser(upn.strip(), name.strip() if isinstance(name, str) and name.strip() else upn.strip())
+    return ItUser(
+        upn.strip(), name.strip() if isinstance(name, str) and name.strip() else upn.strip()
+    )
 
 
 def safe_next_path(target: str | None) -> str:

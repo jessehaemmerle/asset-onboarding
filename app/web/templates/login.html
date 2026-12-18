@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Anmelden – Übergabe{% endblock %}
+{% block chrome %}{% endblock %}
+{% block main_class %}page page-narrow{% endblock %}
+{% block content %}
+<section class="login">
+  <h1>Übergabe</h1>
+  <p class="lead">Geräte übergeben, zurücknehmen und tauschen, mit Unterschrift am Tablet.</p>
+  {% set messages = {
+    "not_in_group": "Dieses Konto ist nicht in der Gruppe GG_IT_Geraeteuebergabe.",
+    "groups_overage": "Die Gruppenzugehörigkeit konnte nicht geprüft werden. Bitte die IT-Administration informieren (Gruppen-Claim der App-Registrierung).",
+    "no_identity": "Die Anmeldung hat keinen Benutzernamen geliefert.",
+    "failed": "Die Anmeldung ist fehlgeschlagen. Bitte noch einmal versuchen.",
+    "not_configured": "Die Anmeldung über Microsoft ist noch nicht eingerichtet.",
+    "logged_out": "Sie sind abgemeldet.",
+  } %}
+  {% if reason in messages %}
+  <p class="{{ 'notice' if reason == 'logged_out' else 'alert' }}" role="status">{{ messages[reason] }}</p>
+  {% endif %}
+  {% if dev_user %}
+  <a class="button button-primary button-large" href="/auth/start">Als {{ dev_user }} anmelden</a>
+  {% elif sso_available %}
+  <a class="button button-primary button-large" href="/auth/start">Mit Microsoft anmelden</a>
+  {% else %}
+  <p class="alert">Die Anmeldung über Microsoft ist noch nicht eingerichtet.</p>
+  {% endif %}
+  <p class="hint">Zugriff nur für die IT.</p>
+</section>
+{% endblock %}

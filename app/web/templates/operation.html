@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Vorgang wählen – Übergabe{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ person.display_name }}</h1>
+    <p class="lead">{{ person.department or "" }}{% if person.department %}, {% endif %}{{ assigned_count }} {{ "Gerät" if assigned_count == 1 else "Geräte" }} in AssetIT zugewiesen</p>
+  </div>
+  <a class="button" href="/">Andere Person</a>
+</div>
+{% set base = "/people/" ~ (person.account_id | urlencode) %}
+<ul class="tiles">
+  <li><a class="tile" href="{{ base }}/ONBOARDING"><strong>Onboarding</strong><span>Erstausstattung übergeben. Alle zugewiesenen Geräte sind vorausgewählt.</span></a></li>
+  <li><a class="tile" href="{{ base }}/ADD"><strong>Gerät hinzufügen</strong><span>Ein zusätzliches Gerät ausgeben. Schon protokollierte Geräte bleiben außen vor.</span></a></li>
+  <li><a class="tile" href="{{ base }}/SWAP"><strong>Gerätetausch</strong><span>Neues Gerät ausgeben und das alte zurücknehmen.</span></a></li>
+  <li><a class="tile tile-return" href="{{ base }}/OFFBOARDING"><strong>Offboarding</strong><span>Alle Geräte zurücknehmen. Was fehlt, wird vermerkt.</span></a></li>
+</ul>
+{% if history %}
+<h2>Frühere Protokolle</h2>
+<table class="table">
+  <thead><tr><th>Nummer</th><th>Vorgang</th><th>Unterschrieben</th><th>Stand</th></tr></thead>
+  <tbody>
+    {% for protocol in history %}
+    <tr>
+      <td><a href="/protocols/{{ protocol.id }}/done">{{ protocol.number }}</a></td>
+      <td>{{ TYPE_LABELS[protocol.type] }}</td>
+      <td>{{ protocol.signed_at | localdt }}</td>
+      <td>{{ STATUS_LABELS[protocol.status] }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,8 @@
+{% import "_assets.html" as assets %}
+{% set empty_state = {"in_checked": [], "condition": {}, "in_note": {}} %}
+{% if rows %}
+<ul class="assets">
+  {% for candidate in rows %}{{ assets.swap_return_row(candidate, empty_state, found=true) }}{% endfor %}
+</ul>
+{% endif %}
+{% if message %}<p class="empty" role="status">{{ message }}</p>{% endif %}

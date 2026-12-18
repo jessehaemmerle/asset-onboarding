@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% import "_protocol_tables.html" as tables %}
+{% block title %}Zusammenfassung – Übergabe{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>{{ TYPE_LABELS[protocol.type] }}</h1>
+    <p class="lead">{{ protocol.employee_name }}{% if protocol.employee_department %}, {{ protocol.employee_department }}{% endif %}</p>
+  </div>
+</div>
+
+{{ tables.all(protocol) }}
+
+{% set missing = protocol.items | selectattr("return_status", "equalto", "MISSING") | list %}
+{% if missing %}
+<div class="alert">
+  <strong>Fehlt:</strong>
+  {% for item in missing %}{{ item.asset_tag or item.name }}{{ ", " if not loop.last else "" }}{% endfor %}
+</div>
+{% endif %}
+
+<h2>Zubehör</h2>
+<p>{{ accessories | join(", ") if accessories else "Kein Zubehör vermerkt." }}</p>
+{% if protocol.note %}
+<h2>Bemerkung</h2>
+<p class="prewrap">{{ protocol.note }}</p>
+{% endif %}
+
+<h2>Das unterschreibt {{ protocol.employee_name }}</h2>
+<blockquote class="confirmation">{{ confirmation }}</blockquote>
+
+<div class="actions">
+  <form method="post" action="/protocols/{{ protocol.id }}/discard">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="button button-quiet" type="submit">Verwerfen</button>
+  </form>
+  <a class="button" href="/people/{{ protocol.employee_account_id | urlencode }}/{{ protocol.type }}?draft={{ protocol.id }}">Auswahl ändern</a>
+  <form method="post" action="/protocols/{{ protocol.id }}/handover">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button class="button button-primary button-large" type="submit">An Mitarbeiter übergeben</button>
+  </form>
+</div>
+<p class="hint">Danach ist das Tablet gesperrt, bis die IT es mit der PIN wieder freigibt.</p>
+{% endblock %}

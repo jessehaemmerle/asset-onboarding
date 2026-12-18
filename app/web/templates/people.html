@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Mitarbeiter wählen – Übergabe{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Für wen ist die Übergabe?</h1>
+  {% with reload_when_done = false %}{% include "_sync_status.html" %}{% endwith %}
+</div>
+<form class="search" hx-post="/people/search" hx-target="#people-results" hx-trigger="input changed delay:250ms from:#q, submit" role="search">
+  <label class="visually-hidden" for="q">Name oder E-Mail</label>
+  <input id="q" name="q" type="search" placeholder="Name oder E-Mail" autocomplete="off" autocapitalize="words" autofocus value="{{ query }}">
+</form>
+<div id="people-results" aria-live="polite">
+  {% include "_people_results.html" %}
+</div>
+{% endblock %}

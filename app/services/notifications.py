@@ -39,15 +39,19 @@ def build_protocol_mail(
     returned = [i for i in items if i.return_status == ReturnStatus.RETURNED]
     attached = len(pdf) <= MAX_ATTACHMENT_BYTES
     first, last = split_name(protocol.employee_name)
-    html = _environment(config.timezone).get_template("mail/protocol.html").render(
-        protocol=protocol,
-        issued=[i for i in items if i.direction == Direction.OUT],
-        returned=returned,
-        missing=[i for i in items if i.return_status == ReturnStatus.MISSING],
-        accessories=accessories_of(protocol),
-        # The app documents, AssetIT is changed by hand afterwards (SPEC §3, rule 4).
-        checkin=returned if config.checkin_reminder_enabled else [],
-        attached=attached,
+    html = (
+        _environment(config.timezone)
+        .get_template("mail/protocol.html")
+        .render(
+            protocol=protocol,
+            issued=[i for i in items if i.direction == Direction.OUT],
+            returned=returned,
+            missing=[i for i in items if i.return_status == ReturnStatus.MISSING],
+            accessories=accessories_of(protocol),
+            # The app documents, AssetIT is changed by hand afterwards (SPEC §3, rule 4).
+            checkin=returned if config.checkin_reminder_enabled else [],
+            attached=attached,
+        )
     )
     cc: tuple[str, ...] = ()
     if config.send_copy_to_employee and protocol.employee_email:
@@ -57,7 +61,7 @@ def build_protocol_mail(
             f"[Geräteübergabe] {TYPE_LABELS[ptype]} – {first} {last} – {protocol.number}"
         ),
         html=html,
-        to=tuple(config.mail_recipients.get(ptype.value, [])),  # type: ignore[call-overload]
+        to=tuple(config.mail_recipients.get(ptype.value, [])),
         cc=cc,
         attachments=(Attachment(filename, pdf),) if attached else (),
     )
@@ -68,11 +72,15 @@ def build_alert_mail(protocol: Protocol, config: AppConfig, admin_url: str) -> M
         Status.SIGNED: "Die PDF-Erzeugung",
         Status.FAILED_UPLOAD: "Der SharePoint-Upload",
     }.get(Status(protocol.status), "Der Mailversand")
-    html = _environment(config.timezone).get_template("mail/alert.html").render(
-        protocol=protocol,
-        step=step,
-        hours=config.outbox.give_up_after_hours,
-        admin_url=admin_url,
+    html = (
+        _environment(config.timezone)
+        .get_template("mail/alert.html")
+        .render(
+            protocol=protocol,
+            step=step,
+            hours=config.outbox.give_up_after_hours,
+            admin_url=admin_url,
+        )
     )
     return MailMessage(
         subject=_one_line(f"[Geräteübergabe] ALARM – {protocol.number}: {step} schlägt fehl"),

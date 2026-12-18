@@ -28,6 +28,13 @@ def create_db_engine(url: str) -> Engine:
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.execute("PRAGMA busy_timeout=15000")
         cursor.close()
+        # SQLite's lower() only knows ASCII; names contain umlauts.
+        dbapi_connection.create_function(
+            "casefold",
+            1,
+            lambda value: value.casefold() if isinstance(value, str) else value,
+            deterministic=True,
+        )
 
     @event.listens_for(engine, "begin")
     def _on_begin(connection: Any) -> None:

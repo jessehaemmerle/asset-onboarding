@@ -312,3 +312,20 @@ async def test_status_reports_freshness_and_count(
     assert status.last_error is None
     assert status.last_sync is not None
     assert 6 <= status.age_minutes(clock.now()) <= 8
+
+
+@respx.mock
+async def test_live_lookup_stores_hits_in_the_cache(
+    clock: FakeClock, session_factory: SessionFactory, http: httpx.AsyncClient, lookups: Any
+) -> None:
+    route = respx.get(ASSETS).mock(
+        return_value=page([asset(77, serial="ALT-777", assignedTo=None)])
+    )
+
+    ids = await make_service(clock, session_factory, http).lookup("ALT-777")
+
+    assert ids == [77]
+    assert route.calls.last.request.url.params["query"] == "ALT-777"
+    assert route.calls.last.request.url.params["limit"] == "10"
+    assert cached(session_factory)[77].serial == "ALT-777"
+    assert lookups["models"].call_count == 0  # a search must not trigger the daily lookups

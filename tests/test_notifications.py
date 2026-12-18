@@ -24,7 +24,9 @@ def test_subject_and_recipients_follow_the_protocol_type(
     assert message.subject == "[Geräteübergabe] Gerätetausch – Jürgen Österreicher – UEB-2026-0001"
     assert message.to == tuple(CONFIG.mail_recipients["SWAP"])
     assert message.cc == ()
-    assert [(a.filename, a.content) for a in message.attachments] == [("protokoll.pdf", b"%PDF-1.7")]
+    assert [(a.filename, a.content) for a in message.attachments] == [
+        ("protokoll.pdf", b"%PDF-1.7")
+    ]
 
 
 def test_employee_gets_a_copy_only_when_enabled(
@@ -71,12 +73,16 @@ def test_checkin_reminder_can_be_switched_off(
     assert "einchecken" not in html
 
 
-def test_user_text_is_escaped_in_the_body(session_factory: SessionFactory, clock: FakeClock) -> None:
+def test_user_text_is_escaped_in_the_body(
+    session_factory: SessionFactory, clock: FakeClock
+) -> None:
     from app.services.protocols import Direction, DraftInput, ItemInput
 
     with session_scope(session_factory) as session:
         data = DraftInput([ItemInput(1, Direction.OUT, note="<script>x</script>")], [], "a\nb")
-        protocol = make_signed(session, clock, ProtocolType.ONBOARDING, data=data, name="A <b>B</b>")
+        protocol = make_signed(
+            session, clock, ProtocolType.ONBOARDING, data=data, name="A <b>B</b>"
+        )
         message = build_protocol_mail(protocol, b"x", "p.pdf", CONFIG)
 
     assert "<script>" not in message.html

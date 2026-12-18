@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import smtplib
 from email.message import EmailMessage
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -19,7 +19,7 @@ MESSAGE = MailMessage(
 
 
 class FakeSmtp:
-    instances: list[FakeSmtp] = []
+    instances: ClassVar[list[FakeSmtp]] = []
     fail_with: Exception | None = None
 
     def __init__(self, host: str, port: int, timeout: float) -> None:
@@ -80,7 +80,10 @@ def test_header_injection_is_neutralised() -> None:
 
 async def test_plain_relay_sends_to_all_recipients() -> None:
     transport = SmtpMailTransport(
-        host="relay.example.test", port=25, sender="it-uebergabe@example.test", smtp_factory=FakeSmtp  # type: ignore[arg-type]
+        host="relay.example.test",
+        port=25,
+        sender="it-uebergabe@example.test",
+        smtp_factory=FakeSmtp,  # type: ignore[arg-type]
     )
 
     await transport.send(MESSAGE)
@@ -122,7 +125,10 @@ async def test_smtp_failures_become_mail_errors_without_details(
 ) -> None:
     FakeSmtp.fail_with = error
     transport = SmtpMailTransport(
-        host="relay.example.test", port=25, sender="it-uebergabe@example.test", smtp_factory=FakeSmtp  # type: ignore[arg-type]
+        host="relay.example.test",
+        port=25,
+        sender="it-uebergabe@example.test",
+        smtp_factory=FakeSmtp,  # type: ignore[arg-type]
     )
 
     with pytest.raises(MailError) as excinfo:

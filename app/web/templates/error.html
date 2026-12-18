@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} – Übergabe{% endblock %}
+{% block main_class %}page page-narrow{% endblock %}
+{% block content %}
+<h1>{{ title }}</h1>
+{% if message %}<p class="lead">{{ message }}</p>{% endif %}
+<p><a class="button" href="/">Zur Mitarbeitersuche</a></p>
+{% endblock %}

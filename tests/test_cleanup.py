@@ -13,7 +13,9 @@ from tests.factories import make_draft, make_signed
 CONFIG = CleanupConfig(local_pdf_retention_days=30, draft_max_age_hours=24)
 
 
-def finished(session_factory: SessionFactory, clock: FakeClock, pdf_dir: Path, status: Status) -> int:
+def finished(
+    session_factory: SessionFactory, clock: FakeClock, pdf_dir: Path, status: Status
+) -> int:
     pdf_dir.mkdir(exist_ok=True)
     with session_scope(session_factory) as session:
         protocol = make_signed(session, clock, ProtocolType.ADD)

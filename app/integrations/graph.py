@@ -1,4 +1,4 @@
-"""Microsoft Graph, app-only: SharePoint upload (``Sites.Selected``) and ``sendMail`` (``Mail.Send``).
+"""Microsoft Graph, app-only: SharePoint upload (``Sites.Selected``), ``sendMail`` (``Mail.Send``).
 
 Nothing here needs, or should be given, broader permissions (CLAUDE.md rule 5).
 """
@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import threading
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import quote
@@ -39,7 +40,11 @@ class TokenProvider(Protocol):
 
 
 class MsalTokenProvider:
-    """Client-credentials token through MSAL (which caches it until shortly before expiry)."""
+    """Client-credentials token through MSAL (which caches it until shortly before expiry).
+
+    The MSAL application is created on first use: constructing it contacts the tenant's
+    discovery endpoint, and the app must be able to start while Entra ID is unreachable.
+    """
 
     def __init__(
         self,
@@ -50,28 +55,41 @@ class MsalTokenProvider:
         certificate_path: Path | None = None,
         certificate_thumbprint: str | None = None,
     ) -> None:
-        import msal
-
-        credential: Any
-        if certificate_path and certificate_thumbprint:  # preferred over a secret (SPEC §6.3)
-            credential = {
-                "private_key": certificate_path.read_text(encoding="ascii"),
-                "thumbprint": certificate_thumbprint,
-            }
-        elif client_secret:
-            credential = client_secret
-        else:
+        if not ((certificate_path and certificate_thumbprint) or client_secret):
             raise ValueError("Graph needs a certificate or a client secret")
-        self._app = msal.ConfidentialClientApplication(
-            client_id,
-            authority=f"https://login.microsoftonline.com/{tenant_id}",
-            client_credential=credential,
-        )
+        self._tenant_id = tenant_id
+        self._client_id = client_id
+        self._client_secret = client_secret
+        self._certificate_path = certificate_path
+        self._certificate_thumbprint = certificate_thumbprint
+        self._app: Any = None
+        self._lock = threading.Lock()
+
+    def _acquire(self) -> dict[str, Any]:
+        with self._lock:
+            if self._app is None:
+                import msal
+
+                credential: Any = self._client_secret
+                if self._certificate_path and self._certificate_thumbprint:
+                    # Preferred over a secret (SPEC §6.3).
+                    credential = {
+                        "private_key": self._certificate_path.read_text(encoding="ascii"),
+                        "thumbprint": self._certificate_thumbprint,
+                    }
+                self._app = msal.ConfidentialClientApplication(
+                    self._client_id,
+                    authority=f"https://login.microsoftonline.com/{self._tenant_id}",
+                    client_credential=credential,
+                )
+            result: dict[str, Any] = self._app.acquire_token_for_client(scopes=[GRAPH_SCOPE])
+            return result
 
     async def token(self) -> str:
-        result: dict[str, Any] = await asyncio.to_thread(
-            self._app.acquire_token_for_client, scopes=[GRAPH_SCOPE]
-        )
+        try:
+            result = await asyncio.to_thread(self._acquire)
+        except Exception as exc:  # discovery or network failure inside MSAL
+            raise GraphError("token", None, type(exc).__name__) from exc
         access_token = result.get("access_token")
         if not isinstance(access_token, str):
             raise GraphError("token", None, str(result.get("error") or "no_token"))
@@ -113,7 +131,11 @@ class GraphClient:
         drive = f"/sites/{quote(site_id, safe=',')}/drives/{quote(drive_id, safe='')}"
         parent = ""
         for segment in [s for s in folder_path.split("/") if s]:
-            url = f"{drive}/root:/{_encode_path(parent)}:/children" if parent else f"{drive}/root/children"
+            url = (
+                f"{drive}/root:/{_encode_path(parent)}:/children"
+                if parent
+                else f"{drive}/root/children"
+            )
             response = await self._send(
                 "create folder",
                 "POST",

@@ -1,0 +1,42 @@
+{# Read-only asset tables for summary and signature screens. #}
+{% macro table(items, show_status=false, show_condition=true) %}
+<table class="table">
+  <thead>
+    <tr>
+      <th>Asset-Tag</th><th>Bezeichnung</th><th>Seriennummer</th>
+      {% if show_status %}<th>Status</th>{% endif %}
+      {% if show_condition %}<th>Zustand</th>{% endif %}
+      <th>Bemerkung</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for item in items %}
+    <tr class="{{ 'is-missing' if item.return_status == 'MISSING' else '' }}">
+      <td class="tag">{{ item.asset_tag or "–" }}</td>
+      <td>{{ item.name or item.model or "–" }}{% if item.model and item.name %}<small>{{ item.model }}</small>{% endif %}</td>
+      <td>{{ item.serial or "–" }}</td>
+      {% if show_status %}<td>{{ RETURN_LABELS[item.return_status] if item.return_status else "–" }}</td>{% endif %}
+      {% if show_condition %}<td>{{ CONDITION_LABELS[item.condition] if item.condition else "–" }}</td>{% endif %}
+      <td>{{ item.note or "–" }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}
+
+{% macro all(protocol) %}
+{% set issued = protocol.items | selectattr("direction", "equalto", "OUT") | list %}
+{% set taken = protocol.items | selectattr("direction", "equalto", "IN") | list %}
+{% if protocol.type == "SWAP" %}
+<h2>Ausgegeben</h2>
+{{ table(issued, show_condition=false) }}
+<h2>Zurückgenommen</h2>
+{{ table(taken) }}
+{% elif protocol.type == "OFFBOARDING" %}
+<h2>Geräte</h2>
+{{ table(taken, show_status=true) }}
+{% else %}
+<h2>Ausgegebene Geräte</h2>
+{{ table(issued, show_condition=false) }}
+{% endif %}
+{% endmacro %}

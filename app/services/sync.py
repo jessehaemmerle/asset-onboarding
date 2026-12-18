@@ -136,6 +136,17 @@ class SyncService:
             return await asyncio.shield(self._current)
         return await self.incremental_sync()
 
+    async def lookup(self, query: str) -> list[int]:
+        """Live search (name, tag, serial, model) for assets the cache does not know yet.
+
+        One rate-limited request; the hits are stored in the cache. Returns their ids.
+        """
+        with session_scope(self._sessions) as session:
+            lookups = _Lookups.from_json(get_state(session, LOOKUPS))
+        page = await self._client.list_assets(query=query, limit=10)
+        self._store(page.values, lookups, None)
+        return [asset.id for asset in page.values]
+
     @property
     def running(self) -> bool:
         return self._lock.locked()

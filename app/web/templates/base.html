@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="de-AT">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"selfRequestsOnly":true,"historyCacheSize":0}'>
+<title>{% block title %}Übergabe{% endblock %}</title>
+<link rel="stylesheet" href="/static/css/app.css">
+<script src="/static/vendor/htmx.min.js" defer></script>
+<script src="/static/js/app.js" defer></script>
+{% block head %}{% endblock %}
+</head>
+<body class="{% block body_class %}{% endblock %}" hx-headers='{"X-CSRF-Token": "{{ csrf_token }}"}'>
+{% if dev_mode %}<p class="dev-banner">Entwicklungsmodus. Nicht für den Echtbetrieb.</p>{% endif %}
+{% block chrome %}
+<header class="topbar">
+  <a class="brand" href="/">Übergabe</a>
+  {% if step %}
+  <ol class="steps" aria-label="Ablauf">
+    {% for label in ["Mitarbeiter", "Vorgang", "Geräte", "Zusammenfassung", "Unterschrift"] %}
+    <li class="{{ 'is-current' if loop.index == step else ('is-done' if loop.index < step else '') }}"{% if loop.index == step %} aria-current="step"{% endif %}>{{ label }}</li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+  {% if user %}
+  <nav class="account" aria-label="Konto">
+    <a href="/admin">Admin</a>
+    <span class="account-name">{{ user.name }}</span>
+    <form method="post" action="/logout">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="link-button" type="submit">Abmelden</button>
+    </form>
+  </nav>
+  {% endif %}
+</header>
+{% endblock %}
+<main class="{% block main_class %}page{% endblock %}">
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

@@ -81,6 +81,16 @@ class Settings(BaseSettings):
                 self.session_secret = SecretStr(secrets.token_urlsafe(48))
             if self.mail_transport is None:
                 self.mail_transport = "console"
+            graph_ready = all(
+                (
+                    self.graph_tenant_id,
+                    self.graph_client_id,
+                    self.sharepoint_site_id,
+                    self.sharepoint_drive_id,
+                )
+            )
+            if not graph_ready:
+                self.sharepoint_dry_run = True  # dev runs without SharePoint out of the box
         else:
             if self.auth_dev_user:
                 problems.append("AUTH_DEV_USER is only allowed with ENV=dev")
@@ -106,10 +116,7 @@ class Settings(BaseSettings):
         if self.session_secret and len(self.session_secret.get_secret_value()) < 32:
             problems.append("SESSION_SECRET must be at least 32 characters")
 
-        needs_graph = self.mail_transport == "graph" or (
-            self.env == "prod" and not self.sharepoint_dry_run
-        )
-        if needs_graph and self.env == "prod":
+        if self.env == "prod":  # SharePoint always needs Graph; mail only with transport "graph"
             need("graph_tenant_id", "graph_client_id", "sharepoint_site_id", "sharepoint_drive_id")
             has_cert = self.graph_client_cert_path and self.graph_client_cert_thumbprint
             if not (self.graph_client_secret or has_cert):

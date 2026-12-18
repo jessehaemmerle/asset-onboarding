@@ -1,0 +1,67 @@
+{# Row macros for the review screen. Asset data is display only; the server re-reads it. #}
+
+{% macro asset_text(asset) %}
+<span class="asset-tag">{{ asset.asset_tag or "ohne Tag" }}</span>
+<span class="asset-name">{{ asset.name or asset.model or "Unbenannt" }}<small>{{ asset.model }}{% if asset.model and asset.category %}, {% endif %}{{ asset.category }}</small></span>
+<span class="asset-serial">{{ asset.serial or "" }}</span>
+{% endmacro %}
+
+{% macro condition_choice(asset_id, state, disabled=false) %}
+<fieldset class="choice" data-condition {{ "disabled" if disabled else "" }}>
+  <legend class="visually-hidden">Zustand</legend>
+  {% for value, label in [("OK", "einwandfrei"), ("WORN", "Gebrauchsspuren"), ("DAMAGED", "beschädigt")] %}
+  <label><input type="radio" name="cond_{{ asset_id }}" value="{{ value }}" {{ "checked" if state.condition.get(asset_id) == value else "" }}><span class="{{ 'is-bad' if value == 'DAMAGED' else '' }}">{{ label }}</span></label>
+  {% endfor %}
+</fieldset>
+{% endmacro %}
+
+{% macro issue_row(candidate, state, lock_documented=false) %}
+{% set asset = candidate.asset %}
+{% set locked = lock_documented and candidate.documented %}
+<li class="asset {{ 'is-documented' if locked else '' }}" data-asset="{{ asset.asset_id }}">
+  <label class="asset-pick">
+    <input type="checkbox" name="out" value="{{ asset.asset_id }}" data-pick="out" {{ "checked" if asset.asset_id in state.out_checked and not locked else "" }} {{ "disabled" if locked else "" }}>
+    {{ asset_text(asset) }}
+  </label>
+  {% if locked %}
+  <p class="asset-info">Bereits protokolliert</p>
+  {% else %}
+  <input class="asset-note" type="text" name="out_note_{{ asset.asset_id }}" value="{{ state.out_note.get(asset.asset_id, '') }}" placeholder="Bemerkung" maxlength="500" aria-label="Bemerkung zu {{ asset.asset_tag }}">
+  {% endif %}
+</li>
+{% endmacro %}
+
+{% macro swap_return_row(candidate, state, found=false) %}
+{% set asset = candidate.asset %}
+{% set picked = asset.asset_id in state.in_checked %}
+<li class="asset" data-asset="{{ asset.asset_id }}" id="in-{{ asset.asset_id }}">
+  <label class="asset-pick">
+    <input type="checkbox" name="in" value="{{ asset.asset_id }}" data-pick="in" {{ "checked" if picked else "" }}>
+    {{ asset_text(asset) }}
+  </label>
+  {% if found %}<button class="button button-small" type="button" data-add-asset>Zur Rücknahme hinzufügen</button>{% endif %}
+  <div class="asset-detail">
+    {{ condition_choice(asset.asset_id, state, disabled=not picked) }}
+    <input class="asset-note" type="text" name="in_note_{{ asset.asset_id }}" value="{{ state.in_note.get(asset.asset_id, '') }}" placeholder="Bemerkung" maxlength="500" aria-label="Bemerkung zu {{ asset.asset_tag }}">
+  </div>
+</li>
+{% endmacro %}
+
+{% macro offboarding_row(candidate, state) %}
+{% set asset = candidate.asset %}
+{% set status = state.status.get(asset.asset_id, "") %}
+<li class="asset" data-asset="{{ asset.asset_id }}">
+  <div class="asset-pick">
+    {{ asset_text(asset) }}
+  </div>
+  <div class="asset-detail">
+    <fieldset class="choice" data-return-status>
+      <legend class="visually-hidden">Rückgabe</legend>
+      <label><input type="radio" name="status_{{ asset.asset_id }}" value="RETURNED" {{ "checked" if status == "RETURNED" else "" }}><span>zurückgegeben</span></label>
+      <label><input type="radio" name="status_{{ asset.asset_id }}" value="MISSING" {{ "checked" if status == "MISSING" else "" }}><span class="is-bad">fehlt</span></label>
+    </fieldset>
+    {{ condition_choice(asset.asset_id, state, disabled=status != "RETURNED") }}
+    <input class="asset-note" type="text" name="in_note_{{ asset.asset_id }}" value="{{ state.in_note.get(asset.asset_id, '') }}" placeholder="Bemerkung" maxlength="500" aria-label="Bemerkung zu {{ asset.asset_tag }}">
+  </div>
+</li>
+{% endmacro %}

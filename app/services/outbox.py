@@ -60,7 +60,9 @@ class _LocalPdfProblem(Exception):
 def employee_folder(employee_name: str) -> str:
     """``{Nachname}_{Vorname}``, restricted to the same characters as the file name."""
     first, last = split_name(employee_name)
-    return "_".join(part for part in (transliterate(last) or "Person", transliterate(first)) if part)
+    return "_".join(
+        part for part in (transliterate(last) or "Person", transliterate(first)) if part
+    )
 
 
 def _summary(exc: BaseException) -> str:
@@ -106,6 +108,11 @@ class Outbox:
         task = asyncio.get_running_loop().create_task(self._guarded(protocol_id))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+    async def wait_idle(self) -> None:
+        """Wait for background processing started by ``kick`` (shutdown, tests)."""
+        while self._tasks:
+            await asyncio.gather(*self._tasks, return_exceptions=True)
 
     async def run_due(self) -> int:
         """Retry job: everything that is in progress or whose retry time has come."""
@@ -350,7 +357,11 @@ class Outbox:
             await self._mailer.send(message)
         except Exception as exc:
             log_event(
-                log, "outbox.alert_failed", logging.ERROR, protocol_id=protocol_id, error=_summary(exc)
+                log,
+                "outbox.alert_failed",
+                logging.ERROR,
+                protocol_id=protocol_id,
+                error=_summary(exc),
             )
             return
         with session_scope(self._sessions) as session:

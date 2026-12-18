@@ -221,7 +221,9 @@ def load_history(session: Session, account_id: str) -> list[HistoryEntry]:
 
 
 def proposal_for(session: Session, ptype: ProtocolType, account_id: str) -> Proposal:
-    return build_proposal(ptype, load_assigned(session, account_id), load_history(session, account_id))
+    return build_proposal(
+        ptype, load_assigned(session, account_id), load_history(session, account_id)
+    )
 
 
 # -- drafts ---------------------------------------------------------------------------------------
@@ -260,7 +262,9 @@ def _validated_items(
     if len(set(out_ids)) != len(out_ids) or len(set(in_ids)) != len(in_ids):
         raise ProtocolError("Ein Gerät wurde mehrfach ausgewählt.")
     if set(out_ids) & set(in_ids):
-        raise ProtocolError("Ein Gerät kann nicht gleichzeitig ausgegeben und zurückgenommen werden.")
+        raise ProtocolError(
+            "Ein Gerät kann nicht gleichzeitig ausgegeben und zurückgenommen werden."
+        )
     if not items:
         raise ProtocolError("Bitte mindestens ein Gerät auswählen.")
     if ptype == ProtocolType.SWAP and not (out_ids and in_ids):
@@ -275,13 +279,17 @@ def _validated_items(
         if item.direction == Direction.OUT:
             found = issue.get(item.asset_id)
             if found is None:
-                raise ProtocolError("Ein ausgewähltes Gerät ist für diesen Vorgang nicht auswählbar.")
+                raise ProtocolError(
+                    "Ein ausgewähltes Gerät ist für diesen Vorgang nicht auswählbar."
+                )
             if ptype == ProtocolType.ADD and found.documented:
                 raise ProtocolError(f"{found.asset.asset_tag} ist bereits protokolliert.")
             result.append((ItemInput(item.asset_id, Direction.OUT, note=item.note), found.asset))
             continue
 
-        asset: AssetRef | None = take_back[item.asset_id].asset if item.asset_id in take_back else None
+        asset: AssetRef | None = (
+            take_back[item.asset_id].asset if item.asset_id in take_back else None
+        )
         if asset is None and ptype == ProtocolType.SWAP:
             # Found through the tag/serial search: any cached asset may be taken back.
             row = session.get(AssetCache, item.asset_id)

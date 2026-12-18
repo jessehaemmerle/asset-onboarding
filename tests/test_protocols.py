@@ -36,7 +36,9 @@ TEXTS = load_texts(__import__("pathlib").Path("config"))
 
 
 def ref(asset_id: int) -> AssetRef:
-    return AssetRef(asset_id, f"MB-{asset_id:05d}", f"Gerät {asset_id}", "Modell", f"SN{asset_id}", "Laptop")
+    return AssetRef(
+        asset_id, f"MB-{asset_id:05d}", f"Gerät {asset_id}", "Modell", f"SN{asset_id}", "Laptop"
+    )
 
 
 def issued(asset_id: int) -> HistoryEntry:
@@ -206,7 +208,10 @@ def test_snapshot_survives_later_changes_to_the_asset(
     with session_scope(session_factory) as session:
         seed(session, clock, 1)
         protocol = draft(
-            session, clock, ProtocolType.ONBOARDING, DraftInput([ItemInput(1, Direction.OUT)], [], "")
+            session,
+            clock,
+            ProtocolType.ONBOARDING,
+            DraftInput([ItemInput(1, Direction.OUT)], [], ""),
         )
         protocol_id = protocol.id
         sign_protocol(session, protocol, b"png", clock)
@@ -223,7 +228,11 @@ def test_snapshot_survives_later_changes_to_the_asset(
     [
         (ProtocolType.ONBOARDING, [], "mindestens ein"),
         (ProtocolType.ONBOARDING, [ItemInput(99, Direction.OUT)], "nicht auswählbar"),
-        (ProtocolType.ONBOARDING, [ItemInput(1, Direction.IN, condition=Condition.OK)], "nicht auswählbar"),
+        (
+            ProtocolType.ONBOARDING,
+            [ItemInput(1, Direction.IN, condition=Condition.OK)],
+            "nicht auswählbar",
+        ),
         (ProtocolType.SWAP, [ItemInput(1, Direction.OUT)], "zurückgenommen"),
         (
             ProtocolType.SWAP,
@@ -265,12 +274,17 @@ def test_documented_asset_cannot_be_issued_again_with_add(
     with session_scope(session_factory) as session:
         seed(session, clock, 1, 2)
         first = draft(
-            session, clock, ProtocolType.ONBOARDING, DraftInput([ItemInput(1, Direction.OUT)], [], "")
+            session,
+            clock,
+            ProtocolType.ONBOARDING,
+            DraftInput([ItemInput(1, Direction.OUT)], [], ""),
         )
         sign_protocol(session, first, b"png", clock)
 
         with pytest.raises(ProtocolError, match="bereits protokolliert"):
-            draft(session, clock, ProtocolType.ADD, DraftInput([ItemInput(1, Direction.OUT)], [], ""))
+            draft(
+                session, clock, ProtocolType.ADD, DraftInput([ItemInput(1, Direction.OUT)], [], "")
+            )
 
         proposal = proposal_for(session, ProtocolType.ADD, ACCOUNT)
         assert preselected(proposal.issue) == [2]
@@ -334,7 +348,9 @@ def test_offboarding_records_missing_assets_without_condition(
         assert by_id[2].condition is None
 
 
-def test_unknown_accessories_are_rejected(session_factory: SessionFactory, clock: FakeClock) -> None:
+def test_unknown_accessories_are_rejected(
+    session_factory: SessionFactory, clock: FakeClock
+) -> None:
     with session_scope(session_factory) as session:
         seed(session, clock, 1)
         with pytest.raises(ProtocolError, match="Zubehör"):
@@ -364,7 +380,12 @@ def test_new_draft_replaces_the_previous_draft_of_the_same_it_user(
 def test_drafts_do_not_count_as_history(session_factory: SessionFactory, clock: FakeClock) -> None:
     with session_scope(session_factory) as session:
         seed(session, clock, 1)
-        draft(session, clock, ProtocolType.ONBOARDING, DraftInput([ItemInput(1, Direction.OUT)], [], ""))
+        draft(
+            session,
+            clock,
+            ProtocolType.ONBOARDING,
+            DraftInput([ItemInput(1, Direction.OUT)], [], ""),
+        )
 
         assert load_history(session, ACCOUNT) == []
 

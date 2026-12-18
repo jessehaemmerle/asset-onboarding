@@ -115,24 +115,26 @@ def search_people(session: Session, query: str, limit: int = 20) -> list[PersonH
         ).all()
     )
 
-    people = select(Person).order_by(func.lower(Person.display_name)).limit(limit)
+    people = select(Person).order_by(func.casefold(Person.display_name)).limit(limit)
     if term:
-        pattern = _like(term.lower())
+        pattern = _like(term.casefold())
         people = people.where(
             or_(
-                func.lower(Person.display_name).like(pattern, escape="\\"),
-                func.lower(func.coalesce(Person.email, "")).like(pattern, escape="\\"),
+                func.casefold(Person.display_name).like(pattern, escape="\\"),
+                func.casefold(func.coalesce(Person.email, "")).like(pattern, escape="\\"),
             )
         )
     hits = [
-        PersonHit(p.account_id, p.display_name, p.email, p.department, counts.get(p.account_id, 0), True)
+        PersonHit(
+            p.account_id, p.display_name, p.email, p.department, counts.get(p.account_id, 0), True
+        )
         for p in session.scalars(people)
     ]
 
     known_ids = set(session.scalars(select(Person.account_id)))
     unknown = sorted(a for a in counts if a and a not in known_ids)
     if term:
-        unknown = [a for a in unknown if term.lower() in a.lower()]
+        unknown = [a for a in unknown if term.casefold() in a.casefold()]
     hits += [PersonHit(a, "", None, None, counts[a], False) for a in unknown]
     return hits[:limit]
 

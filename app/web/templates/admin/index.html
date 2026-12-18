@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% block title %}Admin – Übergabe{% endblock %}
+{% block main_class %}page page-wide{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Admin</h1>
+  <a class="button" href="/admin/persons">Personen pflegen</a>
+</div>
+
+{% set notices = {
+  "retry": "Der Vorgang wurde erneut angestoßen.",
+  "sync_started": "Der Voll-Sync läuft. Bei 1.000 Geräten dauert er rund 40 Sekunden.",
+  "sync_unconfigured": "AssetIT ist nicht konfiguriert.",
+} %}
+{% if notice in notices %}<p class="notice" role="status">{{ notices[notice] }}</p>{% endif %}
+{% if not texts_approved %}
+<p class="alert">Die Bestätigungstexte (Richtlinien-Version „{{ policy_version }}“) sind noch nicht als von HR freigegeben markiert (config/texts.yaml).</p>
+{% endif %}
+{% if unknown_count %}
+<p class="alert">{{ unknown_count }} {{ "Konto hat" if unknown_count == 1 else "Konten haben" }} Geräte, aber keinen Namen. <a href="/admin/persons">Jetzt zuordnen</a></p>
+{% endif %}
+
+<section>
+  <div class="section-head">
+    <h2>AssetIT-Sync</h2>
+    <form method="post" action="/admin/sync/full">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="button button-small" type="submit" {{ "disabled" if sync is none or sync.running else "" }}>Voll-Sync starten</button>
+    </form>
+  </div>
+  {% if sync is none %}
+  <p class="empty">AssetIT ist nicht konfiguriert (ASSETIT_CLIENT_ID und ASSETIT_CLIENT_SECRET).</p>
+  {% else %}
+  <dl class="facts">
+    <dt>Stand</dt><dd>{% if sync.running %}läuft gerade{% elif sync_age is none %}noch nie synchronisiert{% else %}vor {{ sync_age }} Min.{% endif %}</dd>
+    <dt>Letzter Voll-Sync</dt><dd>{{ sync.last_full | localdt or "–" }}</dd>
+    <dt>Letzter inkrementeller Sync</dt><dd>{% if sync_config.incremental_enabled %}{{ sync.last_incremental | localdt or "–" }}{% else %}abgeschaltet, alle {{ sync_config.full_interval_minutes }} Min. Voll-Sync{% endif %}</dd>
+    <dt>Geräte im Cache</dt><dd>{{ sync.asset_count }}</dd>
+    <dt>Letzter Fehler</dt><dd class="{{ 'is-bad' if sync.last_error else '' }}">{{ sync.last_error or "keiner" }}</dd>
+  </dl>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Fehlgeschlagene Jobs</h2>
+  {% if failed %}
+  <table class="table">
+    <thead><tr><th>Nummer</th><th>Stand</th><th>Seit</th><th>Versuche</th><th>Nächster Versuch</th><th>Fehler</th><th></th></tr></thead>
+    <tbody>
+      {% for protocol in failed %}
+      <tr>
+        <td class="tag">{{ protocol.number }}</td>
+        <td>{{ STATUS_LABELS[protocol.status] }}</td>
+        <td>{{ protocol.failed_since | localdt }}</td>
+        <td>{{ protocol.retry_count }}</td>
+        <td>{{ protocol.next_retry_at | localdt or "aufgegeben, Alarm versendet" if protocol.alert_sent_at or protocol.next_retry_at else "aufgegeben" }}</td>
+        <td>{{ protocol.last_error or "–" }}</td>
+        <td>
+          <form method="post" action="/admin/protocols/{{ protocol.id }}/retry">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button class="button button-small" type="submit">Erneut versuchen</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">Alles zugestellt.</p>
+  {% endif %}
+</section>
+
+<section>
+  <h2>Protokolle</h2>
+  <form class="filters" method="get" action="/admin">
+    <label>Stand
+      <select name="status">
+        <option value="">alle</option>
+        {% for value in statuses %}<option value="{{ value }}" {{ "selected" if filters.status == value else "" }}>{{ STATUS_LABELS[value] }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Vorgang
+      <select name="type">
+        <option value="">alle</option>
+        {% for value in types %}<option value="{{ value }}" {{ "selected" if filters.type == value else "" }}>{{ TYPE_LABELS[value] }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Nummer
+      <input type="text" name="number" value="{{ filters.number }}" placeholder="UEB-2026-0042" maxlength="20">
+    </label>
+    <button class="button button-small" type="submit">Filtern</button>
+  </form>
+  {% if protocols %}
+  <table class="table">
+    <thead><tr><th>Nummer</th><th>Vorgang</th><th>Mitarbeiter</th><th>IT</th><th>Unterschrieben</th><th>Stand</th><th>Ablage</th></tr></thead>
+    <tbody>
+      {% for protocol in protocols %}
+      <tr>
+        <td class="tag"><a href="/protocols/{{ protocol.id }}/done">{{ protocol.number }}</a></td>
+        <td>{{ TYPE_LABELS[protocol.type] }}</td>
+        <td>{{ protocol.employee_name }}</td>
+        <td>{{ protocol.it_user_name }}</td>
+        <td>{{ protocol.signed_at | localdt }}</td>
+        <td class="{{ 'is-bad' if protocol.status.startswith('FAILED') else '' }}">{{ STATUS_LABELS[protocol.status] }}</td>
+        <td>
+          {% if protocol.sharepoint_url %}<a href="{{ protocol.sharepoint_url }}" rel="noreferrer">SharePoint</a>{% endif %}
+          {% if protocol.id in pdf_available %}<a href="/admin/protocols/{{ protocol.id }}/pdf">PDF lokal</a>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">Keine Protokolle für diesen Filter.</p>
+  {% endif %}
+  {% if draft_count %}<p class="hint">{{ draft_count }} offene {{ "Entwurf" if draft_count == 1 else "Entwürfe" }}. Entwürfe werden nach 24 Stunden gelöscht.</p>{% endif %}
+</section>
+
+<section>
+  <h2>Audit-Log</h2>
+  {% if audit %}
+  <table class="table">
+    <thead><tr><th>Zeit</th><th>Wer</th><th>Aktion</th><th>Protokoll</th><th>Details</th></tr></thead>
+    <tbody>
+      {% for entry in audit %}
+      <tr>
+        <td>{{ entry.ts | localdt }}</td>
+        <td>{{ entry.actor_upn }}</td>
+        <td>{{ entry.action }}</td>
+        <td>{{ entry.protocol_id or "–" }}</td>
+        <td>{{ entry.details_json if entry.details_json != "{}" else "" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">Noch keine Einträge.</p>
+  {% endif %}
+</section>
+{% endblock %}

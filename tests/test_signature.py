@@ -53,7 +53,7 @@ def test_too_few_points_are_rejected_even_with_ink() -> None:
 
 
 def test_a_dot_is_rejected_even_if_the_client_claims_many_points() -> None:
-    with pytest.raises(SignatureError, match="leer|kurz"):
+    with pytest.raises(SignatureError, match=r"leer|kurz"):
         validate_signature(data_url(signature_png(strokes=0)), stroke_json(500), CONFIG)
 
 

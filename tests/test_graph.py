@@ -30,8 +30,12 @@ async def graph() -> Any:
 
 @respx.mock
 async def test_upload_creates_folders_then_replaces_the_file(graph: GraphClient) -> None:
-    base = respx.post(f"{DRIVE_URL}/root/children").respond(409, json={"error": {"code": "nameAlreadyExists"}})
-    person = respx.post(f"{DRIVE_URL}/root:/Geraeteuebergabe:/children").respond(201, json={"id": "f"})
+    base = respx.post(f"{DRIVE_URL}/root/children").respond(
+        409, json={"error": {"code": "nameAlreadyExists"}}
+    )
+    person = respx.post(f"{DRIVE_URL}/root:/Geraeteuebergabe:/children").respond(
+        201, json={"id": "f"}
+    )
     put = respx.put(
         f"{DRIVE_URL}/root:/Geraeteuebergabe/Muster_Max/2026-12-18_Tausch_Muster_Max_UEB-2026-0042.pdf:/content"
     ).respond(201, json={"id": "1", "webUrl": "https://contoso.sharepoint.com/x.pdf"})
@@ -62,8 +66,8 @@ async def test_upload_error_carries_status_and_code_but_no_body(graph: GraphClie
         503, json={"error": {"code": "serviceNotAvailable", "message": "tenant contoso details"}}
     )
 
+    await graph.ensure_folder(SITE, DRIVE, "Basis")
     with pytest.raises(GraphError) as excinfo:
-        await graph.ensure_folder(SITE, DRIVE, "Basis")
         await graph.upload_file(SITE, DRIVE, "Basis", "datei.pdf", b"x")
 
     assert excinfo.value.status_code == 503

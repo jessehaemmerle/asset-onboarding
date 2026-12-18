@@ -1,0 +1,25 @@
+{% if hits %}
+<ul class="people">
+  {% for hit in hits %}
+  <li>
+    {% if hit.known %}
+    <a class="person" href="/people/{{ hit.account_id | urlencode }}">
+      <span class="person-name">{{ hit.display_name }}</span>
+      <span class="person-meta">{{ hit.department or "" }}{% if hit.department and hit.email %}, {% endif %}{{ hit.email or "" }}</span>
+      <span class="person-count">{{ hit.asset_count }} {{ "Gerät" if hit.asset_count == 1 else "Geräte" }}</span>
+    </a>
+    {% else %}
+    <a class="person is-unknown" href="/admin/persons?edit={{ hit.account_id | urlencode }}">
+      <span class="person-name">Name fehlt</span>
+      <span class="person-meta">Konto {{ hit.account_id }}. Antippen, um Name und E-Mail zu hinterlegen.</span>
+      <span class="person-count">{{ hit.asset_count }} {{ "Gerät" if hit.asset_count == 1 else "Geräte" }}</span>
+    </a>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% elif query %}
+<p class="empty">Niemand gefunden. Fehlt die Person, hilft ein Abgleich mit AssetIT oder die <a href="/admin/persons">Personenpflege</a>.</p>
+{% else %}
+<p class="empty">Noch keine Personen vorhanden. Sie erscheinen hier, sobald AssetIT abgefragt wurde und Namen hinterlegt sind.</p>
+{% endif %}

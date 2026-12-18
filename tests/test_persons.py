@@ -49,7 +49,9 @@ async def test_jira_resolver_returns_name_and_email(jira: JiraPersonResolver) ->
 
 @respx.mock
 async def test_jira_resolver_copes_with_hidden_email(jira: JiraPersonResolver) -> None:
-    respx.get(f"{JIRA}/rest/api/3/user").respond(json={"accountId": A1, "displayName": "Max Muster"})
+    respx.get(f"{JIRA}/rest/api/3/user").respond(
+        json={"accountId": A1, "displayName": "Max Muster"}
+    )
 
     person = await jira.resolve(A1)
 
@@ -156,7 +158,9 @@ def test_automatic_sources_never_overwrite_manual_entries(
     session_factory: SessionFactory, clock: FakeClock
 ) -> None:
     with session_scope(session_factory) as session:
-        upsert_person(session, PersonInfo(A1, "Max Muster", "max@example.test", source="manual"), clock)
+        upsert_person(
+            session, PersonInfo(A1, "Max Muster", "max@example.test", source="manual"), clock
+        )
         upsert_person(session, PersonInfo(A1, "M. Muster (Jira)", None, source="jira"), clock)
         person = session.get(Person, A1)
         assert person is not None

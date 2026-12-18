@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% import "_protocol_tables.html" as tables %}
+{% block title %}Unterschrift – Übergabe{% endblock %}
+{% block head %}
+{% if not signed %}
+<script src="/static/vendor/signature_pad.umd.min.js" defer></script>
+<script src="/static/js/sign.js" defer></script>
+{% endif %}
+{% endblock %}
+{% block body_class %}signing{% endblock %}
+{% block chrome %}{% endblock %}
+{% block main_class %}page sign-page{% endblock %}
+{% block content %}
+{% if signed %}
+<section class="thanks">
+  <h1>Danke. Das Protokoll ist unterschrieben.</h1>
+  <p class="lead">Bitte geben Sie das Tablet jetzt an die IT zurück.</p>
+  <p class="protocol-number">{{ protocol.number }}</p>
+</section>
+{% else %}
+<header class="sign-head">
+  <p class="sign-org">{{ organization }}, IT</p>
+  <h1>Geräteübergabeprotokoll – {{ TYPE_LABELS[protocol.type] }}</h1>
+  <p class="lead">{{ protocol.employee_name }}{% if protocol.employee_department %}, {{ protocol.employee_department }}{% endif %}</p>
+</header>
+
+{{ tables.all(protocol) }}
+
+{% set missing = protocol.items | selectattr("return_status", "equalto", "MISSING") | list %}
+{% if missing %}
+<div class="alert">
+  <strong>Nicht zurückgegeben:</strong>
+  {% for item in missing %}{{ item.asset_tag or item.name }}{{ ", " if not loop.last else "" }}{% endfor %}
+</div>
+{% endif %}
+
+<h2>Zubehör</h2>
+<p>{{ accessories | join(", ") if accessories else "Kein Zubehör vermerkt." }}</p>
+{% if protocol.note %}
+<h2>Bemerkung</h2>
+<p class="prewrap">{{ protocol.note }}</p>
+{% endif %}
+
+<form class="sign-form" method="post" action="/sign" id="sign-form" data-min-points="{{ min_points }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="signature" id="signature-data">
+  <input type="hidden" name="strokes" id="signature-strokes">
+
+  <blockquote class="confirmation">{{ confirmation }}</blockquote>
+  <label class="confirm-check">
+    <input type="checkbox" name="confirm" value="yes" id="confirm" required>
+    <span>Ich bestätige das.</span>
+  </label>
+
+  {% if error %}<p class="alert" role="alert" id="sign-error">{{ error }}</p>{% else %}<p class="alert" role="alert" id="sign-error" hidden></p>{% endif %}
+
+  <div class="pad">
+    <p class="pad-label" id="pad-label">Hier unterschreiben</p>
+    <canvas id="signature-pad" aria-labelledby="pad-label"></canvas>
+    <p class="pad-name">{{ protocol.employee_name }}</p>
+  </div>
+
+  <div class="actions">
+    <button class="button" type="button" id="signature-clear">Löschen</button>
+    <button class="button button-primary button-large" type="submit" id="signature-submit">Unterschreiben</button>
+  </div>
+</form>
+{% endif %}
+
+<details class="it-exit" {{ "open" if signed or pin_error else "" }}>
+  <summary>Für die IT: Unterschriftsmodus verlassen</summary>
+  <form method="post" action="/sign/unlock">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="pin">IT-PIN</label>
+    <div class="pin-row">
+      <input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="off" required maxlength="64">
+      <button class="button" type="submit">Entsperren</button>
+    </div>
+    {% if pin_error %}<p class="alert" role="alert">{{ pin_error }}</p>{% endif %}
+    {% if dev_pin_hint %}<p class="hint">Entwicklungsmodus: Die PIN lautet 0000.</p>{% endif %}
+    {% if not signed %}<p class="hint">Ohne Unterschrift entsperrt, bleibt das Protokoll ein Entwurf.</p>{% endif %}
+  </form>
+</details>
+{% endblock %}
