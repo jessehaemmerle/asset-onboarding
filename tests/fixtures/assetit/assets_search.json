@@ -1,0 +1,79 @@
+[
+  {
+    "key": 1001,
+    "canDelete": false,
+    "id": 1001,
+    "name": "ThinkPad T14 Gen 5",
+    "assetTag": "MB-00001",
+    "modelId": 9603,
+    "serial": "PF4ABCDE",
+    "purchaseDate": null,
+    "purchaseCost": null,
+    "orderNumber": null,
+    "assignedTo": "712020:1142faae-b866-40f8-9434-64f03efe35c7",
+    "notes": null,
+    "image": null,
+    "createdAt": "2023-11-01T06:42:53.000Z",
+    "updatedAt": "2026-12-17T08:00:00.000Z",
+    "physical": null,
+    "deletedAt": null,
+    "statusId": 1,
+    "archived": null,
+    "warrantyMonths": null,
+    "depreciate": null,
+    "supplierId": 1742,
+    "requestable": 1,
+    "rtdLocationId": null,
+    "accepted": null,
+    "lastCheckout": "2023-11-01T00:00:00.000Z",
+    "expectedCheckin": null,
+    "departmentId": 6,
+    "assignedType": null,
+    "lastAuditDate": null,
+    "nextAuditDate": null,
+    "locationId": 2,
+    "checkinCounter": 0,
+    "checkoutCounter": 1,
+    "requestsCounter": 0,
+    "customFields": null,
+    "directCustomFields": [
+      null
+    ],
+    "defaultCustomFields": [
+      {
+        "id": 2449,
+        "defaultValue": null
+      },
+      {
+        "id": 856,
+        "defaultValue": 123123
+      }
+    ],
+    "imageExpireAt": null,
+    "purchaseCurrency": "USD",
+    "linkedIssues": null,
+    "isExpire": true,
+    "department": {
+      "name": "IT/Development",
+      "id": 6
+    },
+    "location": {
+      "name": "Saigon",
+      "id": 2
+    },
+    "supplier": {
+      "name": "FPT Retail",
+      "id": 1742
+    },
+    "assetModel": {
+      "name": "MacBook Air (M1 2020)",
+      "id": 9603
+    },
+    "statusLabel": {
+      "name": "Deployable",
+      "id": 1,
+      "color": "#19a01d",
+      "deployable": 1
+    }
+  }
+]

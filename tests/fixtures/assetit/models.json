@@ -1,0 +1,103 @@
+[
+  {
+    "available": 2,
+    "id": 9603,
+    "name": "MacBook Air (M1 2020)",
+    "modelNumber": "A2337",
+    "manufacturerId": 5259,
+    "categoryId": 11,
+    "createdAt": "2023-11-10T07:00:32.000Z",
+    "updatedAt": "2024-03-27T11:01:12.000Z",
+    "depreciationId": null,
+    "eol": null,
+    "image": null,
+    "imageExpireAt": null,
+    "deletedAt": null,
+    "fieldsetId": null,
+    "notes": null,
+    "CategoryId": 11,
+    "canDelete": false,
+    "isExpire": true,
+    "assets": [],
+    "customField": [],
+    "customFieldDefaultValue": [],
+    "category": {
+      "name": "Laptop",
+      "id": 11
+    },
+    "manufacturer": {
+      "name": "LG",
+      "id": 5259
+    }
+  },
+  {
+    "available": 2,
+    "id": 23480,
+    "name": "LG Monitor 24MP500 24",
+    "modelNumber": "LG Monitor 24MP500 24",
+    "manufacturerId": 5259,
+    "categoryId": 5244,
+    "createdAt": "2023-11-10T07:00:32.000Z",
+    "updatedAt": "2024-03-27T11:01:12.000Z",
+    "depreciationId": null,
+    "eol": null,
+    "image": null,
+    "imageExpireAt": null,
+    "deletedAt": null,
+    "fieldsetId": null,
+    "notes": null,
+    "CategoryId": 5244,
+    "canDelete": false,
+    "isExpire": true,
+    "assets": [
+      {
+        "id": 141704,
+        "name": "Gallery expired",
+        "statusLabel": {
+          "name": "Deployable",
+          "id": 1,
+          "color": "#19a01d",
+          "deployable": 1
+        }
+      }
+    ],
+    "customField": [],
+    "customFieldDefaultValue": [],
+    "category": {
+      "name": "Monitor",
+      "id": 5244
+    },
+    "manufacturer": {
+      "name": "LG",
+      "id": 5259
+    }
+  },
+  {
+    "available": 2,
+    "id": 9604,
+    "name": "iPhone 15",
+    "modelNumber": "A3090",
+    "manufacturerId": 5259,
+    "categoryId": 12,
+    "createdAt": "2023-11-10T07:00:32.000Z",
+    "updatedAt": "2024-03-27T11:01:12.000Z",
+    "depreciationId": null,
+    "eol": null,
+    "image": null,
+    "imageExpireAt": null,
+    "deletedAt": null,
+    "fieldsetId": null,
+    "notes": null,
+    "CategoryId": 12,
+    "canDelete": false,
+    "isExpire": true,
+    "assets": [],
+    "customField": [],
+    "customFieldDefaultValue": [],
+    "category": null,
+    "manufacturer": {
+      "name": "LG",
+      "id": 5259
+    }
+  }
+]

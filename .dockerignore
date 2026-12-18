@@ -1,0 +1,13 @@
+.git
+.venv
+.env
+.env.*
+data
+tests
+scripts
+**/__pycache__
+.pytest_cache
+.mypy_cache
+.ruff_cache
+*.md
+!app/web/static/vendor/README.md

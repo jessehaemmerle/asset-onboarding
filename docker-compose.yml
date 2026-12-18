@@ -1,0 +1,26 @@
+# Betrieb hinter dem vorhandenen nginx-Reverse-Proxy (TLS endet dort). Nicht ins Internet freigeben.
+services:
+  app:
+    build: .
+    image: geraete-uebergabe:0.1.0
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      CONFIG_DIR: /app/config
+    ports:
+      - "127.0.0.1:8000:8000"   # nur lokal; nginx auf demselben Host leitet weiter
+    volumes:
+      - uebergabe-data:/data     # SQLite (WAL), lokale PDFs, Rate-Limit-Lockfile
+      - ./config:/app/config:ro  # app.yaml, texts.yaml, optional logo
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Kein "deploy.replicas" und keine zweite Instanz: genau ein Prozess (Scheduler + Rate-Limit).
+
+volumes:
+  uebergabe-data:

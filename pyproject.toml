@@ -1,0 +1,85 @@
+[project]
+name = "geraete-uebergabe"
+version = "0.1.0"
+description = "Tablet web app for IT device handover protocols (AssetIT read-only, SharePoint, mail)"
+requires-python = ">=3.12,<3.13"
+license = { file = "LICENSE" }
+dependencies = [
+    # Web
+    "fastapi>=0.168,<0.169",
+    "uvicorn>=0.58,<0.59",
+    "jinja2>=3.1.6,<4",
+    "python-multipart>=0.0.36,<0.1",  # HTML form parsing for FastAPI
+    "itsdangerous>=2.2,<3",           # signed session cookie (Starlette SessionMiddleware)
+    # Integrations
+    "httpx>=0.29,<0.30",
+    "msal>=1.40,<2",
+    "authlib>=1.9.12,<2",
+    # Persistence
+    "sqlalchemy>=2.1,<2.2",
+    "alembic>=1.20,<2",
+    # Background jobs (3.x is the stable line; one in-process scheduler, one worker)
+    "apscheduler>=3.11,<4",
+    # PDF and signature validation
+    "weasyprint>=70,<71",
+    "pillow>=13,<14",
+    # Config
+    "pydantic-settings>=2.16,<3",
+    "pyyaml>=6.0.5,<7",
+    "tzdata>=2026.1",                  # Europe/Vienna inside slim containers
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2,<10",
+    "pytest-asyncio>=1.5,<2",
+    "respx>=0.23.1,<0.24",
+    "pypdf>=7.4,<8",          # text extraction for golden PDF tests
+    "ruff>=0.17,<0.18",
+    "mypy>=2.5,<3",
+    "types-pyyaml",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = [
+    "error::RuntimeWarning",
+    # Starlette nudges towards another HTTP client for its TestClient; httpx is the spec'd stack.
+    "ignore:Using `httpx` with `starlette.testclient`",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["app/web/static"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "S", "C4", "SIM", "RUF", "ASYNC", "DTZ", "PT"]
+ignore = [
+    "RUF001", "RUF002", "RUF003",  # German UI strings use typographic characters on purpose
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S107"]
+"app/db/migrations/**" = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+plugins = ["pydantic.mypy"]
+warn_unused_ignores = true
+warn_redundant_casts = true
+check_untyped_defs = true
+no_implicit_optional = true
+
+[[tool.mypy.overrides]]
+module = "app.integrations.*"
+strict = true
+
+[[tool.mypy.overrides]]
+module = ["apscheduler.*", "authlib.*", "weasyprint.*", "msal.*"]
+ignore_missing_imports = true

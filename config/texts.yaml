@@ -1,0 +1,18 @@
+# Bestätigungstexte (Entwurf aus SPEC §5). Offen, SPEC §13.7: Freigabe durch HR (ggf. Betriebsrat).
+# Solange hr_approved: false ist, zeigt die Admin-Seite einen Hinweis an.
+policy_version: "ENTWURF"
+hr_approved: false
+
+confirmation:
+  # ONBOARDING und ADD; {v} wird durch policy_version ersetzt
+  ISSUE: >-
+    Ich bestätige den Erhalt der oben angeführten Geräte und des Zubehörs in ordnungsgemäßem
+    Zustand. Die IT-Nutzungsrichtlinie (Version {v}) habe ich zur Kenntnis genommen. Verlust
+    oder Beschädigung melde ich umgehend der IT.
+  SWAP: >-
+    Ich bestätige den Erhalt der unter „Ausgegeben“ angeführten Geräte sowie die Rückgabe der
+    unter „Zurückgenommen“ angeführten Geräte im angegebenen Zustand.
+  # OFFBOARDING
+  RETURN: >-
+    Ich bestätige die Rückgabe der als „zurückgegeben“ markierten Geräte im angegebenen
+    Zustand. Als „fehlt“ markierte Geräte wurden nicht zurückgegeben.

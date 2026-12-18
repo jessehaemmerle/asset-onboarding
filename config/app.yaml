@@ -1,0 +1,58 @@
+# Verhalten der App. Secrets gehören NICHT hierher, sondern in .env (siehe .env.example).
+# Punkte mit "offen" stammen aus SPEC §13 und sind vor dem Go-Live zu klären.
+
+organization: Mohrenbrauerei
+signing_location: Götzis          # Ort unter der Unterschrift
+timezone: Europe/Vienna
+
+branding:
+  logo_path: null                 # z. B. "logo.png" (liegt dann in config/, wird nicht eingecheckt)
+
+# Empfänger je Vorgang (offen, SPEC §13.6). Die Platzhalter-Domain ".invalid" verhindert
+# den Start mit ENV=prod, damit nichts an falsche Adressen geht.
+mail_recipients:
+  ONBOARDING:  [hr@example.invalid, it@example.invalid]
+  ADD:         [it@example.invalid]
+  SWAP:        [it@example.invalid, buchhaltung@example.invalid]
+  OFFBOARDING: [hr@example.invalid, it@example.invalid]
+send_copy_to_employee: false      # offen, SPEC §13.6: Kopie an den Mitarbeiter (Cc)?
+alert_recipients: [it@example.invalid]   # Alarm, wenn Upload/Mail 24 h lang scheitern
+
+checkin_reminder_enabled: true    # offen, SPEC §13.3: Liste "Noch in AssetIT einchecken" in der Mail
+
+# Zubehör-Checkliste (manuell; offen, SPEC §13.1: Zubehör aus AssetIT wird nicht synchronisiert)
+accessories:
+  - Netzteil
+  - Dockingstation
+  - Headset
+  - Maus
+  - Tasche
+  - SIM-Karte
+
+sharepoint:
+  base_folder: Geraeteuebergabe   # offen, SPEC §13.5: Site/Bibliothek kommen aus .env
+
+sync:
+  incremental_enabled: false      # offen, SPEC §13.10: erst aktivieren, wenn sort=-updatedAt geprüft ist
+  full_interval_minutes: 10       # offen, SPEC §13.9: hängt vom Mengengerüst ab
+  incremental_interval_minutes: 2 # nur wirksam, wenn incremental_enabled: true
+  page_size: 100
+  lookup_max_age_hours: 24        # Modelle/Kategorien/Status
+  request_interval_seconds: 4.0   # AssetIT-Limit: 1 Request / 4 s pro API-Key (nicht unterschreitbar)
+
+outbox:
+  retry_interval_minutes: 5
+  max_backoff_minutes: 60
+  give_up_after_hours: 24
+
+cleanup:
+  local_pdf_retention_days: 30    # offen, SPEC §13.7: Aufbewahrungsfrist mit HR abstimmen
+  draft_max_age_hours: 24
+
+signature:
+  min_points: 30
+  min_ink_pixels: 300
+
+session:
+  idle_timeout_minutes: 15
+  max_lifetime_hours: 10

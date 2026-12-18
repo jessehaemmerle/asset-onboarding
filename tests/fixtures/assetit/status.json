@@ -1,0 +1,30 @@
+[
+  {
+    "id": 1,
+    "name": "Deployable",
+    "createdAt": "2023-09-13T08:07:23.000Z",
+    "updatedAt": "2023-09-13T08:18:24.000Z",
+    "deletedAt": null,
+    "deployable": 1,
+    "undeployable": 0,
+    "pending": 0,
+    "archived": 0,
+    "notes": "",
+    "color": "#19a01d",
+    "canDelete": false
+  },
+  {
+    "id": 9631,
+    "name": "liquidated assets",
+    "createdAt": "2023-09-13T08:07:23.000Z",
+    "updatedAt": "2023-09-13T08:18:24.000Z",
+    "deletedAt": null,
+    "deployable": 0,
+    "undeployable": 1,
+    "pending": 0,
+    "archived": 0,
+    "notes": "",
+    "color": "#f44e3b",
+    "canDelete": false
+  }
+]

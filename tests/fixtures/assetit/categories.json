@@ -1,0 +1,26 @@
+[
+  {
+    "id": 11,
+    "name": "Laptop",
+    "createdAt": "2022-08-03T08:17:49.000Z",
+    "updatedAt": "2024-04-02T08:11:57.000Z",
+    "categoryType": "asset",
+    "image": "https://storage.googleapis.com/..."
+  },
+  {
+    "id": 5244,
+    "name": "Monitor",
+    "createdAt": "2022-08-03T08:17:49.000Z",
+    "updatedAt": "2024-04-02T08:11:57.000Z",
+    "categoryType": "asset",
+    "image": null
+  },
+  {
+    "id": 12,
+    "name": "Smartphone",
+    "createdAt": "2022-08-03T08:17:49.000Z",
+    "updatedAt": "2024-04-02T08:11:57.000Z",
+    "categoryType": "asset",
+    "image": null
+  }
+]

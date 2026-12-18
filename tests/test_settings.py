@@ -1,0 +1,106 @@
+import pytest
+from pydantic import ValidationError
+
+from app.settings import Settings
+
+PROD = {
+    "env": "prod",
+    "session_secret": "s" * 48,
+    "app_base_url": "https://uebergabe.example.test",
+    "oidc_tenant_id": "tenant",
+    "oidc_client_id": "client",
+    "oidc_client_secret": "secret",
+    "auth_allowed_group_id": "group-id",
+    "it_pin_hash": "scrypt$00$00",
+    "assetit_client_id": "cid",
+    "assetit_client_secret": "csecret",
+    "graph_tenant_id": "tenant",
+    "graph_client_id": "gclient",
+    "graph_client_secret": "gsecret",
+    "sharepoint_site_id": "site",
+    "sharepoint_drive_id": "drive",
+    "mail_transport": "graph",
+    "mail_sender": "it-uebergabe@example.test",
+}
+
+
+def make(**overrides: object) -> Settings:
+    return Settings(_env_file=None, **{**PROD, **overrides})  # type: ignore[arg-type]
+
+
+def test_complete_prod_settings_are_accepted() -> None:
+    assert make().env == "prod"
+
+
+def test_dev_bypass_is_rejected_outside_dev() -> None:
+    with pytest.raises(ValidationError, match="AUTH_DEV_USER"):
+        make(auth_dev_user="dev@example.test")
+
+
+def test_dev_bypass_is_allowed_in_dev() -> None:
+    settings = Settings(_env_file=None, env="dev", auth_dev_user="dev@example.test")  # type: ignore[call-arg]
+    assert settings.auth_dev_user == "dev@example.test"
+
+
+def test_dev_defaults_to_console_mail_and_generates_a_session_secret() -> None:
+    settings = Settings(_env_file=None, env="dev")  # type: ignore[call-arg]
+    assert settings.mail_transport == "console"
+    assert len(settings.session_secret.get_secret_value()) >= 32
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "session_secret",
+        "oidc_client_secret",
+        "auth_allowed_group_id",
+        "it_pin_hash",
+        "assetit_client_secret",
+        "sharepoint_site_id",
+        "mail_transport",
+        "mail_sender",
+    ],
+)
+def test_prod_refuses_to_start_without_required_setting(missing: str) -> None:
+    with pytest.raises(ValidationError, match=missing.upper()):
+        make(**{missing: None})
+
+
+def test_prod_rejects_short_session_secret() -> None:
+    with pytest.raises(ValidationError, match="SESSION_SECRET"):
+        make(session_secret="short")
+
+
+@pytest.mark.parametrize("field", ["mail_transport", "sharepoint_dry_run"])
+def test_dev_only_fakes_are_rejected_in_prod(field: str) -> None:
+    value: object = "console" if field == "mail_transport" else True
+    with pytest.raises(ValidationError, match=field.upper()):
+        make(**{field: value})
+
+
+def test_smtp_transport_requires_a_host() -> None:
+    with pytest.raises(ValidationError, match="SMTP_HOST"):
+        make(mail_transport="smtp")
+
+
+def test_graph_needs_secret_or_certificate() -> None:
+    with pytest.raises(ValidationError, match="GRAPH_CLIENT_SECRET"):
+        make(graph_client_secret=None)
+    assert make(
+        graph_client_secret=None,
+        graph_client_cert_path="/run/secrets/graph.pem",
+        graph_client_cert_thumbprint="AB12",
+    )
+
+
+def test_jira_resolver_requires_jira_credentials() -> None:
+    with pytest.raises(ValidationError, match="JIRA_API_TOKEN"):
+        make(
+            person_resolver="jira", jira_base_url="https://x.atlassian.net", jira_user_email="a@b.c"
+        )
+
+
+def test_validation_errors_never_echo_secret_values() -> None:
+    with pytest.raises(ValidationError) as excinfo:
+        make(session_secret="tooshort-secret-value")
+    assert "tooshort-secret-value" not in str(excinfo.value)
