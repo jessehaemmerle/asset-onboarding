@@ -66,7 +66,11 @@ konfiguriert ist, und die IT-PIN lautet `000000`, solange kein `IT_PIN_HASH` ges
 | Sync von Hand | `uv run python -m app.sync --full` bzw. `--incremental` |
 | Container (Produktion) | `docker compose up --build` |
 | Container zum Ausprobieren | `docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build` |
+| Selbsttest (ohne externe Dienste) | `uv run python -m app.selfcheck` |
 | Lockfile für das Image | `uv lock && uv export --no-dev --format requirements-txt -o requirements.lock` |
+
+Die CI (`.github/workflows/ci.yml`) führt Lint, Typprüfung und Tests aus, prüft das Lockfile und
+baut das Image, startet es und rendert darin ein PDF.
 
 Tests machen keine echten Netzwerkaufrufe (HTTP ist mit `respx` gemockt, ein Guard in
 `tests/conftest.py` lässt jeden echten Verbindungsaufbau fehlschlagen). Zeitabhängiges
@@ -205,6 +209,7 @@ Berechtigung, bricht der Abgleich nach dem ersten Fehler ab (Log-Event
 cp .env.example .env    # ENV=prod, alle Werte ausfüllen; chmod 600 .env
 docker compose up -d --build
 curl -s http://127.0.0.1:8000/healthz    # {"status":"ok"}
+docker compose exec app python -m app.selfcheck   # Konfiguration, Datenverzeichnis, PDF-Erzeugung
 ```
 
 - Der Container lauscht nur auf `127.0.0.1:8000`; davor steht der vorhandene nginx mit internem

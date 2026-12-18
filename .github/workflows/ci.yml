@@ -49,3 +49,40 @@ jobs:
         run: |
           uv export --no-dev --format requirements-txt -o /tmp/requirements.lock -q
           diff <(grep -v '^#' requirements.lock) <(grep -v '^#' /tmp/requirements.lock)
+
+  # Builds the real image and proves that it starts and can render a PDF as an unprivileged
+  # user on a read-only file system.
+  container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      COMPOSE: docker compose -f docker-compose.yml -f docker-compose.dev.yml
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build and start
+        run: |
+          printf 'ENV=dev\n' > .env
+          $COMPOSE up -d --build
+
+      - name: Wait for /healthz
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8000/healthz; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+
+      - name: Self-check inside the container
+        run: |
+          $COMPOSE exec -T app python -m app.selfcheck --env-file ""
+          test "$($COMPOSE exec -T app id -u)" = "10001"
+          if $COMPOSE exec -T app touch /app/probe 2>/dev/null; then
+            echo "root file system is writable"; exit 1
+          fi
+
+      - name: Logs
+        if: always()
+        run: $COMPOSE logs --no-color | tail -n 80
